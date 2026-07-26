@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { MediaItemWithStats } from '@newsletarr/shared'
+import type { LibraryEntry, MediaItemWithStats } from '@newsletarr/shared'
 import { api, useAsync } from '../api.js'
 import { Banner, Button, Card, Input, Spinner } from '../components/ui.js'
 
@@ -15,12 +15,175 @@ function fmtBytes(n: number | null): string {
   return `${v.toFixed(v < 10 && i > 1 ? 1 : 0)} ${units[i]}`
 }
 
+function fmtDate(ms: number | null): string {
+  return ms ? new Date(ms).toLocaleDateString() : '—'
+}
+
+/** Shared by every row: title, favourite star and the library chip. */
+function TitleCell({ item }: { item: MediaItemWithStats }) {
+  return (
+    <>
+      <span className="font-medium">{item.title}</span>
+      {item.year ? <span className="text-[var(--color-ink-dim)]"> ({item.year})</span> : null}
+      {item.isFavorite ? <span title="Favorited in Jellyfin"> ★</span> : null}
+      {item.libraryName ? (
+        <span className="ml-2 text-xs text-[var(--color-ink-dim)]">{item.libraryName}</span>
+      ) : null}
+    </>
+  )
+}
+
+const CELL = 'px-4 py-2 text-[var(--color-ink-dim)]'
+
+/** One flat row: a movie, a series with no seasons cached, or a parentless season. */
+function ItemRow({
+  item,
+  checked,
+  onToggle,
+}: {
+  item: MediaItemWithStats
+  checked: boolean
+  onToggle: () => void
+}) {
+  return (
+    <tr className="border-b border-[var(--color-line)]/50 last:border-0">
+      <td className="px-4 py-2">
+        <input type="checkbox" checked={checked} onChange={onToggle} title="Add to collage preview" />
+      </td>
+      <td className="px-4 py-2">
+        <TitleCell item={item} />
+      </td>
+      <td className={CELL}>{item.kind}</td>
+      <td className={CELL}>{fmtDate(item.dateCreated)}</td>
+      <td className={CELL}>{item.stats ? item.stats.playsTotal : '—'}</td>
+      <td className={CELL}>{fmtDate(item.stats?.lastPlayedAt ?? null)}</td>
+      <td className={CELL}>{fmtBytes(item.sizeBytes)}</td>
+    </tr>
+  )
+}
+
+/**
+ * A series and its seasons. The seasons live behind a dropdown because a flat
+ * list of them is unreadable — a dozen rows all called "Season 1" with no show
+ * name attached. The row's own checkbox picks the *series* (its poster); the
+ * dropdown picks individual seasons, and the button label carries the count so
+ * a collapsed row still says how many are ticked.
+ */
+function SeriesRow({
+  entry,
+  selection,
+  onToggle,
+  onToggleMany,
+}: {
+  entry: LibraryEntry
+  selection: string[]
+  onToggle: (id: string) => void
+  onToggleMany: (ids: string[], on: boolean) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const seasonIds = entry.seasons.map((s) => s.id)
+  const picked = seasonIds.filter((id) => selection.includes(id)).length
+  const allPicked = picked === seasonIds.length
+  // Newest addition anywhere in the group, not the series' own creation date: a
+  // show from 2019 with a season added last week sorts to the top under "newest
+  // first", and a 2019 date in this cell would read as a sorting bug.
+  const addedAt =
+    Math.max(entry.dateCreated ?? 0, ...entry.seasons.map((s) => s.dateCreated ?? 0)) || null
+
+  return (
+    <>
+      <tr className={`border-b border-[var(--color-line)]/50 ${open ? '' : 'last:border-0'}`}>
+        <td className="px-4 py-2">
+          <input
+            type="checkbox"
+            checked={selection.includes(entry.id)}
+            onChange={() => onToggle(entry.id)}
+            title="Add the series to the collage preview"
+          />
+        </td>
+        <td className="px-4 py-2">
+          <TitleCell item={entry} />
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            className="mt-1 flex items-center gap-1.5 rounded-md border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2 py-0.5 text-xs text-[var(--color-ink-dim)] transition-colors hover:text-[var(--color-ink)]"
+          >
+            <span className={`transition-transform ${open ? 'rotate-90' : ''}`}>▸</span>
+            {picked > 0 ? (
+              <span className="font-medium text-[var(--color-ink)]">
+                {picked} of {seasonIds.length} seasons
+              </span>
+            ) : (
+              <span>
+                {seasonIds.length} season{seasonIds.length === 1 ? '' : 's'}
+              </span>
+            )}
+          </button>
+        </td>
+        <td className={CELL}>series</td>
+        <td
+          className={CELL}
+          title={
+            entry.seasonsOnly
+              ? 'Newest season added — the show itself is older, and did not match on its own'
+              : 'Newest addition in this show'
+          }
+        >
+          {fmtDate(addedAt)}
+        </td>
+        <td className={CELL}>{entry.stats ? entry.stats.playsTotal : '—'}</td>
+        <td className={CELL}>{fmtDate(entry.stats?.lastPlayedAt ?? null)}</td>
+        <td className={CELL}>{fmtBytes(entry.sizeBytes)}</td>
+      </tr>
+      {open ? (
+        <tr className="border-b border-[var(--color-line)]/50 last:border-0">
+          <td />
+          <td colSpan={6} className="px-4 pb-3">
+            <div className="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-0)] p-2">
+              <div className="flex items-center justify-between px-1 pb-1.5">
+                <span className="text-xs tracking-wide text-[var(--color-ink-dim)] uppercase">Seasons</span>
+                <button
+                  type="button"
+                  onClick={() => onToggleMany(seasonIds, !allPicked)}
+                  className="text-xs text-[var(--color-accent)] hover:underline"
+                >
+                  {allPicked ? 'Clear all' : 'Select all'}
+                </button>
+              </div>
+              <ul className="grid gap-0.5 sm:grid-cols-2 lg:grid-cols-3">
+                {entry.seasons.map((season) => (
+                  <li key={season.id}>
+                    <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-[var(--color-surface-2)]">
+                      <input
+                        type="checkbox"
+                        checked={selection.includes(season.id)}
+                        onChange={() => onToggle(season.id)}
+                      />
+                      <span className="truncate">{season.title}</span>
+                      <span className="ml-auto shrink-0 text-xs text-[var(--color-ink-dim)]">
+                        {fmtDate(season.dateCreated)}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </td>
+        </tr>
+      ) : null}
+    </>
+  )
+}
+
 export function LibraryPage({
   selection,
   onToggle,
+  onToggleMany,
 }: {
   selection: string[]
   onToggle: (id: string) => void
+  onToggleMany: (ids: string[], on: boolean) => void
 }) {
   const [q, setQ] = useState('')
   const [kind, setKind] = useState('')
@@ -124,37 +287,24 @@ export function LibraryPage({
               </tr>
             </thead>
             <tbody>
-              {data.items.map((item: MediaItemWithStats) => (
-                <tr key={item.id} className="border-b border-[var(--color-line)]/50 last:border-0">
-                  <td className="px-4 py-2">
-                    <input
-                      type="checkbox"
-                      checked={selection.includes(item.id)}
-                      onChange={() => onToggle(item.id)}
-                      title="Add to collage preview"
-                    />
-                  </td>
-                  <td className="px-4 py-2">
-                    <span className="font-medium">{item.title}</span>
-                    {item.year ? <span className="text-[var(--color-ink-dim)]"> ({item.year})</span> : null}
-                    {item.isFavorite ? <span title="Favorited in Jellyfin"> ★</span> : null}
-                    {item.libraryName ? (
-                      <span className="ml-2 text-xs text-[var(--color-ink-dim)]">{item.libraryName}</span>
-                    ) : null}
-                  </td>
-                  <td className="px-4 py-2 text-[var(--color-ink-dim)]">{item.kind}</td>
-                  <td className="px-4 py-2 text-[var(--color-ink-dim)]">
-                    {item.dateCreated ? new Date(item.dateCreated).toLocaleDateString() : '—'}
-                  </td>
-                  <td className="px-4 py-2 text-[var(--color-ink-dim)]">
-                    {item.stats ? item.stats.playsTotal : '—'}
-                  </td>
-                  <td className="px-4 py-2 text-[var(--color-ink-dim)]">
-                    {item.stats?.lastPlayedAt ? new Date(item.stats.lastPlayedAt).toLocaleDateString() : '—'}
-                  </td>
-                  <td className="px-4 py-2 text-[var(--color-ink-dim)]">{fmtBytes(item.sizeBytes)}</td>
-                </tr>
-              ))}
+              {data.items.map((entry: LibraryEntry) =>
+                entry.seasons.length > 0 ? (
+                  <SeriesRow
+                    key={entry.id}
+                    entry={entry}
+                    selection={selection}
+                    onToggle={onToggle}
+                    onToggleMany={onToggleMany}
+                  />
+                ) : (
+                  <ItemRow
+                    key={entry.id}
+                    item={entry}
+                    checked={selection.includes(entry.id)}
+                    onToggle={() => onToggle(entry.id)}
+                  />
+                ),
+              )}
             </tbody>
           </table>
           {data.items.length === 0 ? (
@@ -167,7 +317,8 @@ export function LibraryPage({
 
       <p className="text-xs text-[var(--color-ink-dim)]">
         Play counts stay empty until the Jellystat sync lands (milestone 5). Tick rows to build a collage in the
-        Collage tab.
+        Collage tab. Seasons sit in the dropdown on their show's row — the dropdown lists every season of the
+        show, not only the ones matching the filter above.
       </p>
     </div>
   )

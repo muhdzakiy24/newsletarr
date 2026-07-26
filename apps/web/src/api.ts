@@ -5,7 +5,7 @@ import type {
   ConnectionPublic,
   DiscordTargetPublic,
   HealthReport,
-  MediaItemWithStats,
+  LibraryResponse,
   ProbeResult,
   SyncSummary,
 } from '@newsletarr/shared'
@@ -90,9 +90,7 @@ export const api = {
   library: (params: Record<string, string | number | undefined>) => {
     const qs = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v))
-    return call<{ items: MediaItemWithStats[]; total: number; limit: number; offset: number }>(
-      `/api/library?${qs.toString()}`,
-    )
+    return call<LibraryResponse>(`/api/library?${qs.toString()}`)
   },
   syncStatus: () =>
     call<{ lastRun: { startedAt: number; finishedAt: number | null; ok: boolean | null; error: string | null } | null; itemCount: number }>(
