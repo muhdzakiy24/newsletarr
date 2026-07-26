@@ -41,11 +41,11 @@ COPY --from=build /app/apps/web/dist ./apps/web/dist
 
 ENV DATA_DIR=/data
 VOLUME ["/data"]
-EXPOSE 8787
+EXPOSE 3901
 
 USER node
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3901)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 CMD ["node", "apps/server/dist/index.js"]

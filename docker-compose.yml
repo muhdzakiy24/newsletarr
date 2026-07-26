@@ -5,7 +5,7 @@ services:
     container_name: newsletarr
     restart: unless-stopped
     ports:
-      - '8787:8787'
+      - '3901:3901'
     environment:
       # Required — generate with: openssl rand -base64 48
       APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
@@ -16,7 +16,7 @@ services:
       # Leave on until you have watched a newsletter cycle go out correctly.
       DELETE_DRY_RUN: ${DELETE_DRY_RUN:-true}
       DATA_DIR: /data
-      PORT: '8787'
+      PORT: '3901'
     volumes:
       - ./data:/data
     # Uncomment if Jellyfin/*arr live on a user-defined bridge network and you

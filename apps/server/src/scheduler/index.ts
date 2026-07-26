@@ -4,6 +4,7 @@ import { env } from '../env.js'
 import { syncJellyfinLibrary } from '../services/sync.js'
 import { pruneposterCache } from '../render/posterCache.js'
 import { recordJobRun } from '../services/jobs.js'
+import { pruneExpiredSessions } from '../auth/sessions.js'
 
 /**
  * In-process cron. A self-hosted single-user app does not justify Redis and a
@@ -34,6 +35,13 @@ export function startScheduler(log: FastifyBaseLogger): Cron[] {
       } catch (err) {
         log.error({ err }, 'poster cache prune failed')
       }
+    }),
+
+    // Expired sessions are also deleted lazily on lookup; this only clears rows
+    // belonging to clients that never came back.
+    new Cron('45 4 * * *', opts, () => {
+      const removed = pruneExpiredSessions()
+      if (removed > 0) log.info({ removed }, 'expired sessions pruned')
     }),
 
     // Milestone 4/5 hook points, registered now so the cadence is visible in one

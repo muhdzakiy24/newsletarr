@@ -6,6 +6,37 @@ import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core'
  * in sync when adding columns.
  */
 
+/**
+ * Single-admin auth. `singleton` exists purely to let the database enforce "at
+ * most one user" (see migration 0002) — nothing reads it.
+ */
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(),
+  singleton: integer('singleton').notNull().default(1),
+  username: text('username').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+  lastLoginAt: integer('last_login_at'),
+})
+
+/** `tokenHash` is the SHA-256 of the cookie value; the token itself is never stored. */
+export const sessions = sqliteTable('sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: text('user_id').notNull(),
+  createdAt: integer('created_at').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+  lastSeenAt: integer('last_seen_at').notNull(),
+  userAgent: text('user_agent'),
+  ip: text('ip'),
+})
+
+export const appSettings = sqliteTable('app_settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
 export const connections = sqliteTable('connections', {
   kind: text('kind').primaryKey(),
   label: text('label'),

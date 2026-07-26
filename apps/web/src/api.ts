@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type {
+  AuthState,
   ConnectionKind,
   ConnectionPublic,
   DiscordTargetPublic,
@@ -20,6 +21,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Fired when any call comes back 401, so a session that expires or is revoked
+ * mid-use drops straight to the login screen instead of leaving the UI showing
+ * stale data behind a wall of failed requests.
+ */
+export const UNAUTHENTICATED_EVENT = 'newsletarr:unauthenticated'
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -30,6 +38,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const body: unknown = text ? JSON.parse(text) : null
   if (!res.ok) {
     const err = body as { error?: string; issues?: unknown } | null
+    // The auth endpoints answer 401 as a normal outcome — re-broadcasting those
+    // would put the app into a redirect loop on a wrong password.
+    if (res.status === 401 && !path.startsWith('/api/auth/') && !path.startsWith('/api/setup/')) {
+      window.dispatchEvent(new Event(UNAUTHENTICATED_EVENT))
+    }
     throw new ApiError(err?.error ?? `${res.status} ${res.statusText}`, res.status, err?.issues)
   }
   return body as T
@@ -43,6 +56,19 @@ export interface ConnectionRow extends ConnectionPublic {
 
 export const api = {
   health: () => call<HealthReport>('/api/health'),
+
+  authState: () => call<AuthState>('/api/auth/state'),
+  login: (username: string, password: string) =>
+    call<AuthState>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  logout: () => call<AuthState>('/api/auth/logout', { method: 'POST' }),
+  createAdmin: (username: string, password: string) =>
+    call<AuthState>('/api/setup/admin', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  completeSetup: () => call<AuthState>('/api/setup/complete', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    call<{ ok: boolean; sessionsRevoked: number }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
 
   connections: () => call<ConnectionRow[]>('/api/connections'),
   saveConnection: (kind: ConnectionKind, body: unknown) =>
