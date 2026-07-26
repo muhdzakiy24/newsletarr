@@ -1,0 +1,167 @@
+# Newsletarr
+
+A Netflix-style newsletter bot for Jellyfin, posted to Discord on whatever cadence you want —
+**New**, **Leaving**, and **Upcoming** — plus a curation queue that turns Jellystat playback data
+into "nobody has watched this in nine months, should it go?"
+
+Named to sit alongside Radarr, Sonarr and the rest of the \*arr shelf. It talks to all of them.
+
+Status: **milestone 1 complete** (see [Roadmap](#roadmap)). Connections, library sync, the collage
+renderer and Discord delivery all work. Newsletter assembly and the retention queue are next.
+
+---
+
+## The two halves
+
+**Publishing.** Assemble a periodic digest of what landed on the server, what is about to leave, and
+what is coming — render it as Discord embeds with poster collages, and post it on a schedule. Weekly
+for a busy server, monthly for a quiet one.
+
+**Curation.** Jellystat knows what nobody has played in months. Nothing upstream will act on that,
+so this app keeps a `removals` table with an explicit `remove_after` per item, populated by rules
+over playback statistics and gated behind human approval. The two halves meet at the "Leaving"
+section: an item cannot be deleted until the newsletter has warned people it is going.
+
+## Why it is built this way
+
+Three decisions shape everything else.
+
+**Nothing upstream knows what is "leaving".** Jellyfin has no expiry concept, and neither do
+Jellyseerr, Radarr or Sonarr. So this app owns that data, and that is the reason the web UI exists —
+approving a deletion is a human decision that needs somewhere to happen.
+
+**One collage per section, not one embed per title.** A 40-title issue would blow past Discord's
+10-embeds-per-message cap. Instead each section renders a single poster grid, so the whole newsletter
+is 3 embeds. Collages are composited server-side with `sharp` and uploaded as multipart
+attachments referenced via `attachment://` — embedding a Jellyfin image URL directly renders blank
+for anyone whose server is not publicly reachable by Discord's CDN.
+
+**Webhooks, not a gateway bot.** Newsletters are outbound-only, so there is no need for intents or a
+persistent connection, and webhooks can still `PATCH` their own past messages — which is what lets a
+"New this week" post grow in place as the week goes on. Plain webhooks *cannot* send buttons or
+components; if that is ever wanted, implement `DiscordPublisher` a second time and nothing else
+changes.
+
+## Safety rails around deletion
+
+Deletion is opt-in at three separate levels, because the failure mode is losing media.
+
+1. `DELETE_DRY_RUN=true` (the default) blocks execution globally — everything is announced and
+   logged, nothing is deleted.
+2. An item cannot be executed until a human has approved it, moving it `candidate → approved`.
+3. An item cannot be executed until it has appeared in a **published** "Leaving" issue, and
+   `remove_after` is at least `minNoticeDays` after that publication. This is enforced in the
+   database, not just the UI — nobody should see a title in the newsletter and find it gone the next
+   day.
+
+Every consequential action lands in `audit_log`.
+
+## Requirements
+
+- Node 22+ (developed on 24) or Docker
+- A Jellyfin server and an API key — the only required connection
+
+Optional, each adding exactly one capability:
+
+| Service | Adds |
+| --- | --- |
+| **Jellystat** | Durable playback history — the input to every retention rule. Jellyfin's own `UserData` is per-user, reset-prone and keeps no history, so this is what makes curation trustworthy. Falls back to `UserData` when absent. |
+| **Radarr / Sonarr** | Real release and air dates for "Upcoming", plus gated delete execution. |
+| **Jellyseerr** | The "people actually asked for this" signal on Upcoming. |
+| **TMDB** | Cleaner posters, which matters when ten sit side by side in a collage. |
+
+## Quick start
+
+```bash
+cp .env.example .env
+# APP_SECRET is required — it encrypts every stored credential
+echo "APP_SECRET=$(openssl rand -base64 48)" >> .env
+
+npm install
+npm run dev
+```
+
+`npm run dev` starts the API on **:8787** and the Vite dev server on **:5173** (which proxies `/api`,
+so the app talks to a same-origin `/api` in both dev and production). Open
+<http://localhost:5173> and work through the tabs left to right: **Connections** → **Channels** →
+**Library** → **Collage**.
+
+If `npm install` reports blocked install scripts, `better-sqlite3` and `sharp` need their native
+binaries: `npm approve-scripts better-sqlite3 && npm approve-scripts sharp && npm install`.
+
+### Docker
+
+```bash
+echo "APP_SECRET=$(openssl rand -base64 48)" > .env
+echo "TZ=Asia/Jakarta" >> .env
+docker compose up -d --build
+```
+
+Then open <http://localhost:8787>. SQLite, the poster cache and rendered collages live in `./data`.
+
+`TZ` matters: every period boundary is evaluated in local time, and the cron schedules honour it too.
+
+## Layout
+
+```
+packages/shared/     Zod schemas — the single source of truth for API types.
+                     The preview renderer and the send path share these, so they cannot drift.
+apps/server/
+  connectors/        One adapter per upstream service. All optional except Jellyfin,
+                     all health-checked from the Connections page.
+  render/            posterCache (TMDB → Jellyfin fallback) + collage compositing.
+  publish/           DiscordPublisher interface + the webhook implementation.
+  services/          Library sync, job runner, audit log.
+  scheduler/         In-process cron (croner), TZ-aware.
+  migrations/        Hand-written forward-only SQL. Source of truth for DDL.
+apps/web/            Vite + React + Tailwind SPA, served by the API in production.
+```
+
+`apps/server/src/db/schema.ts` is the Drizzle query layer; `migrations/*.sql` is the schema of
+record. Keep them in sync when adding columns.
+
+## API
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/api/health` | Healthy = every *required* connection configured, enabled and last checked OK |
+| `GET` | `/api/connections` | Includes per-kind metadata and required/optional flags |
+| `PUT` | `/api/connections/:kind` | Omitting `secret` keeps the stored one |
+| `POST` | `/api/connections/:kind/test` | Accepts unsaved values, so Test works before Save |
+| `GET/POST/PATCH/DELETE` | `/api/discord/targets` | Webhook URLs encrypted at rest, never returned |
+| `POST` | `/api/discord/targets/:id/hello` | Posts a throwaway message to confirm the wiring |
+| `GET` | `/api/library` | Search, filter, sort; joins playback stats |
+| `POST` | `/api/library/sync` | Pull from Jellyfin (idempotent; soft-deletes vanished items) |
+| `POST` | `/api/render/collage` | The preview pane's endpoint — same code path publishing uses |
+| `GET` | `/api/jobs`, `/api/audit` | Why the last issue did or did not go out |
+
+## Roadmap
+
+- [x] **1 — Scaffold + connections.** Encrypted credential store, per-service probes, health,
+      Docker, migrations, scheduler, audit/job logging.
+- [x] **1b — Collage renderer.** Content-addressed poster grids with badges, "+N more" overflow,
+      placeholder tiles, and automatic re-encoding under Discord's 8 MB cap.
+- [ ] **2 — Library browser polish.** Episode→season rollup in the UI, collection membership.
+- [ ] **3 — Template engine + preview + manual send.** `{{token}}` interpolation against a typed
+      context, live Discord-accurate preview, first real webhook newsletter.
+- [ ] **4 — Issue lifecycle + scheduling.** `draft → scheduled → published`, idempotent publish,
+      edit-in-place as the period progresses, and **selectable cadence** — see the note below.
+- [ ] **5 — Retention rules + curation queue.** Jellystat-driven candidates, approval with grace
+      period or explicit date, gated execution via \*arr.
+- [ ] **6 — Upcoming.** Sonarr/Radarr calendars joined to Jellyseerr requests.
+
+## Known gaps
+
+- **Cadence is monthly-only in the code today.** Weekly is the design intent, but `IssueInput.period`
+  is currently a `YYYY-MM` string and `SECTION_META` hardcodes the labels "New this month" /
+  "Leaving this month" / "Coming next month". Generalising means a period type (`weekly` | `monthly`)
+  with a start/end pair, period-relative labels, and a schedule per Discord target. That work belongs
+  in milestone 4 and should land before the first real issue is published, so no issue is written
+  under the old shape.
+- **Jellystat endpoint paths are unverified.** Its API has shifted across releases and is lightly
+  documented, so `probe()` walks a candidate list and reports which path answered. Correct `PATHS` in
+  `connectors/jellystat.ts` once confirmed against your instance; `JellystatConnector.raw()` is there
+  for exploring it. Until this is settled, every retention rule in milestone 5 is built on a guess.
+- **No authentication on the web UI.** Do not expose port 8787 to the internet — put it behind your
+  existing reverse proxy auth, or keep it on the LAN. Auth is not yet scoped into a milestone.
+- Play counts stay empty until milestone 5 wires the Jellystat sync.

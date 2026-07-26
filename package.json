@@ -1,0 +1,35 @@
+{
+  "name": "newsletarr",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Netflix-style Jellyfin newsletter bot for Discord, with a retention/curation queue and web UI",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:shared": "tsc -p packages/shared",
+    "dev": "npm run build:shared && concurrently -n shared,server,web -c gray,cyan,magenta \"npm:dev:shared\" \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:shared": "tsc -p packages/shared --watch --preserveWatchOutput",
+    "dev:server": "npm run dev -w @newsletarr/server",
+    "dev:web": "npm run dev -w @newsletarr/web",
+    "build": "npm run build:shared && npm run build -w @newsletarr/server && npm run build -w @newsletarr/web",
+    "start": "npm run start -w @newsletarr/server",
+    "db:migrate": "npm run db:migrate -w @newsletarr/server",
+    "typecheck": "npm run build:shared && tsc -p apps/server --noEmit && tsc -p apps/web --noEmit"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  },
+  "allowScripts": {
+    "better-sqlite3@11.10.0": true,
+    "esbuild@0.28.1": true,
+    "esbuild@0.25.12": true,
+    "sharp@0.35.3": true
+  }
+}

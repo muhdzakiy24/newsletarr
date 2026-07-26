@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install *)",
+      "Bash(npm approve-scripts *)",
+      "Bash(npm rebuild *)",
+      "Bash(node -e \"const s=require\\('sharp'\\); console.log\\('sharp ok', s.versions.vips\\)\")",
+      "Bash(node -e \"const D=require\\('better-sqlite3'\\); const d=new D\\(':memory:'\\); d.exec\\('create table t\\(a\\)'\\); console.log\\('sqlite ok'\\)\")",
+      "Bash(npm run *)",
+      "Bash(npx tsc *)",
+      "Bash(curl -s localhost:8899/api/health)",
+      "Bash(curl -s localhost:8899/api/connections)",
+      "Bash(curl -s \"localhost:8899/api/library?limit=3\")",
+      "Bash(curl -s localhost:8899/api/nope)",
+      "Bash(npx tsx -e ' *)",
+      "Bash(pkill -f \"index\\\\.ts$\")",
+      "Bash(echo \"=== full build exit: $? ===\")",
+      "Bash(pkill -f \"dist/index\\\\.js$\")"
+    ]
+  }
+}

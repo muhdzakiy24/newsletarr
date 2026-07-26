@@ -1,0 +1,28 @@
+services:
+  newsletarr:
+    build: .
+    image: newsletarr:0.1.0
+    container_name: newsletarr
+    restart: unless-stopped
+    ports:
+      - '8787:8787'
+    environment:
+      # Required — generate with: openssl rand -base64 48
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+      # Month boundaries are local-time, so this must match how you think about
+      # "this month".
+      TZ: ${TZ:-Asia/Jakarta}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Leave on until you have watched a newsletter cycle go out correctly.
+      DELETE_DRY_RUN: ${DELETE_DRY_RUN:-true}
+      DATA_DIR: /data
+      PORT: '8787'
+    volumes:
+      - ./data:/data
+    # Uncomment if Jellyfin/*arr live on a user-defined bridge network and you
+    # want to reach them by container name instead of host IP.
+    # networks:
+    #   - media
+# networks:
+#   media:
+#     external: true
