@@ -122,6 +122,15 @@ npm install
 npm run dev
 ```
 
+`.env` is read automatically. The server locates it by walking up from its working directory, because
+npm runs a workspace script with that workspace as the cwd while `.env` lives at the repo root — so
+`.env` is found whichever way you launch. Set `ENV_FILE` to override the location. Real environment
+variables always win over the file, which is what keeps docker-compose authoritative. Loading uses
+Node's own `process.loadEnvFile`, so there is no `dotenv` dependency.
+
+A relative `DATA_DIR` is resolved against the directory holding `.env`, not the cwd — otherwise
+`npm run dev` and a launch from the repo root would quietly use two different databases.
+
 `npm run dev` starts the API on **:3901** and the Vite dev server on **:5173** (which proxies `/api`,
 so the app talks to a same-origin `/api` in both dev and production). Open
 <http://localhost:5173>.

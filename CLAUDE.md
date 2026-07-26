@@ -18,7 +18,14 @@ Native modules (`better-sqlite3`, `sharp`) need install scripts approved:
 After **any Node major upgrade**, both need rebuilding or the server dies at boot with
 `ERR_DLOPEN_FAILED` / `NODE_MODULE_VERSION` mismatch: `npm rebuild better-sqlite3 sharp`.
 
-Running the server needs `APP_SECRET` in the environment or it exits with a validation error.
+Running the server needs `APP_SECRET`, which normally comes from `.env` at the repo root. `env.ts`
+loads it via Node's `process.loadEnvFile` (no `dotenv`) and finds it by **walking up from the cwd** —
+necessary because npm runs a workspace script with `apps/server` as the cwd. Real environment
+variables take precedence over the file. `ENV_FILE` overrides the path.
+
+For the same reason a **relative `DATA_DIR` is anchored to the `.env` directory, not the cwd**.
+Anchoring it to the cwd puts the database in `apps/server/data` under `npm run dev` and in `./data`
+when launched from the root — one install, two databases, and a very confusing bug report.
 
 ## Conventions that will bite you
 
