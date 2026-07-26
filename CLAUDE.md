@@ -70,12 +70,25 @@ Discord's per-webhook bucket is narrow; 429s are retried from `retry_after`. `se
 bodies must not set `Content-Type` — `FormData` supplies its own boundary.
 
 **Jellystat (`connectors/jellystat.ts`).** Paths came off a live **1.1.11** `/swagger/` document (the
-spec is inlined in `swagger-ui-init.js`, not served as `swagger.json`). Two traps: statistics live
-under `/stats`, not `/api` — only `getItemHistory` and `getLibraries` are `/api` — and auth middleware
-runs *before* routing, so a wrong path answers **401, never 404**. You cannot probe for a path by
-status code; the Swagger document is the only authority. Body params are lower-case (`libraryid`,
-`itemid`). Response schemas are absent from the spec, so the row field names are inferred and every
-reader tolerates both a bare array and a `{ results }` envelope.
+spec is inlined in `swagger-ui-init.js`, not served as `swagger.json`); the response shapes were then
+verified against a running 1.1.11 instance, because the spec is swagger-autogen output and carries
+**no response schemas**. Traps:
+
+- Statistics live under `/stats`, not `/api` — only `getItemHistory` and `getLibraries` are `/api`.
+  Body params are lower-case (`libraryid`, `itemid`). Readers tolerate both a bare array and a
+  `{ results }` envelope.
+- Auth runs before routing **only when unauthenticated**: with no token every path answers 401, which
+  is what once made path-probing look impossible. With a valid token a wrong path answers 404, and a
+  wrong token answers 403.
+- In a playback row, `NowPlayingItemId` is the **series or movie** id and `EpisodeId` is a different
+  item, not an alternative spelling. `media_items` caches no episodes, so only `NowPlayingItemId` and
+  `SeasonId` can ever match — and crediting a play to the season is the only way a season row ever
+  gets a play count.
+- `getLibraryLastPlayed.LastPlayed` is a Postgres **interval** (an age, not a timestamp), and the
+  endpoint returns one row per episode *per user*, unordered. Convert against `now` and keep the max.
+- `playbackAggregates()` reads at least 90 days whatever `sinceDays` says, so `plays30d`/`plays90d`
+  keep their meaning; only `playsInWindow` follows `sinceDays`. Lifetime counts come from
+  `libraryPlayTotals()` (`times_played`), not from counting log rows.
 
 **Auth (`auth/*`, `routes/auth.ts`).** Passwords use **Node's built-in scrypt on purpose** — do not
 swap in argon2 or bcrypt, both are native addons and a Node upgrade that breaks the login path locks

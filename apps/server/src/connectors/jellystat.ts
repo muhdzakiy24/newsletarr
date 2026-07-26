@@ -8,16 +8,22 @@ import type { ProbeResult } from '@newsletarr/shared'
  * what "nobody has watched this in 90 days" actually requires.
  *
  * Paths below were read off a live Jellystat **1.1.11** Swagger document
- * (`/swagger/`, spec inlined in `swagger-ui-init.js`). Two things that are easy
- * to get wrong and cost real time:
+ * (`/swagger/`, spec inlined in `swagger-ui-init.js`) and then verified against a
+ * running 1.1.11 instance. Things that are easy to get wrong and cost real time:
  *
  *  - The statistics endpoints live under `/stats`, not `/api`. Only
  *    `getItemHistory` and `getLibraries` are `/api`.
- *  - Auth middleware runs *before* routing, so a wrong path still answers 401,
- *    never 404. You cannot probe for a path's existence by status code — the
- *    Swagger document is the only authority.
- *
- * Body parameters are lower-case (`libraryid`, `itemid`), not camelCase.
+ *  - Auth runs before routing only for *unauthenticated* requests: with no token
+ *    every path answers 401, so you cannot probe for a path that way. **With** a
+ *    valid token a wrong path does answer 404, and a wrong token answers 403
+ *    ("Invalid API key"). Verified on 1.1.11.
+ *  - Body parameters are lower-case (`libraryid`, `itemid`), not camelCase.
+ *  - `getLibraryLastPlayed.LastPlayed` is a Postgres **interval** — how long
+ *    *ago*, not a timestamp. See `intervalToMs`.
+ *  - In a playback row, `NowPlayingItemId` is the **series or movie** id and
+ *    `EpisodeId` is a different item entirely. Only the former (and `SeasonId`)
+ *    ever matches a row in `media_items`, which caches movies/series/seasons but
+ *    not episodes.
  */
 const PATHS = {
   /** Unauthenticated, and returns `{ state, version }` — ideal for identifying the service. */
@@ -39,15 +45,51 @@ const PAGE_SIZE = 1000
 const MAX_PAGES = 50
 
 export interface JsPlaybackRow {
-  /** Jellyfin item id. Jellystat has used both spellings across versions. */
+  /** The **series or movie** id — this is the one that matches `media_items`. */
   NowPlayingItemId?: string
+  /** Present on episode plays. Lets a play be attributed to the season row too. */
+  SeasonId?: string
+  /** The episode itself. Deliberately unused: episodes are not cached. */
   EpisodeId?: string
+  /** Not sent by 1.1.11; tolerated in case an older/newer build uses it. */
   ItemId?: string
   ItemName?: string
+  NowPlayingItemName?: string
+  SeriesName?: string
   UserId?: string
   UserName?: string
   ActivityDateInserted?: string
+  /** Seconds, not ticks or ms. */
   PlaybackDuration?: number | string
+}
+
+/**
+ * A Postgres `interval` serialised to JSON. `getLibraryLastPlayed` returns
+ * `now() - ActivityDateInserted`, so these are ages, not timestamps.
+ * `timestamp - timestamp` never yields months or years, but they are handled so a
+ * future Jellystat that calls `justify_interval` cannot silently read as "played
+ * minutes ago" — which for a retention decision is the dangerous direction.
+ */
+interface JsInterval {
+  years?: number
+  months?: number
+  days?: number
+  hours?: number
+  minutes?: number
+  seconds?: number
+  milliseconds?: number
+}
+
+function intervalToMs(v: JsInterval): number {
+  return (
+    (v.years ?? 0) * 365.25 * 86_400_000 +
+    (v.months ?? 0) * 30.44 * 86_400_000 +
+    (v.days ?? 0) * 86_400_000 +
+    (v.hours ?? 0) * 3_600_000 +
+    (v.minutes ?? 0) * 60_000 +
+    (v.seconds ?? 0) * 1000 +
+    (v.milliseconds ?? 0)
+  )
 }
 
 /**
@@ -63,14 +105,40 @@ interface JsPage<T> {
   results?: T[]
 }
 
-/** Aggregated view the retention engine consumes, independent of wire shape. */
+/**
+ * Aggregated view the retention engine consumes, independent of wire shape.
+ * Keyed by a **series, movie or season** id — never an episode.
+ */
 export interface PlaybackAggregate {
   jellyfinId: string
-  playsTotal: number
+  /**
+   * Rows inside the requested window. This is *not* a lifetime total — the
+   * activity log is only read back as far as the window. For lifetime counts use
+   * `libraryPlayTotals()`, which reads Jellystat's own per-item counter.
+   */
+  playsInWindow: number
   plays30d: number
   plays90d: number
   uniqueUsers90d: number
   lastPlayedAt: number | null
+  /** Summed `PlaybackDuration` inside the window. A play can be a 5-second false start. */
+  secondsInWindow: number
+}
+
+/** Jellystat's own lifetime per-item counters, from `getLibraryItemsWithStats`. */
+export interface ItemPlayTotals {
+  jellyfinId: string
+  timesPlayed: number
+  secondsPlayed: number
+  sizeBytes: number | null
+  /** Archived in Jellystat: the file is gone from Jellyfin but the history is kept. */
+  archived: boolean
+}
+
+export interface JsLibrary {
+  id: string
+  name: string
+  collectionType: string | null
 }
 
 function rows<T>(payload: T[] | JsPage<T> | null | undefined): T[] {
@@ -107,14 +175,11 @@ export class JellystatConnector implements Connector {
         )
       }
 
-      // Step 2: does the token work?
+      // Step 2: does the token work? A wrong token answers 403 "Invalid API key";
+      // a missing one answers 401.
       try {
-        const libs = await request<unknown[] | JsPage<unknown>>(this.creds.baseUrl, PATHS.libraries, {
-          headers: this.headers,
-          retries: 0,
-          timeoutMs: 8000,
-        })
-        return `Jellystat ${version} — ${rows(libs).length} libraries tracked`
+        const libs = await this.libraries(8000)
+        return `Jellystat ${version} — ${libs.length} libraries tracked`
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         if (/\b401\b|\b403\b/.test(msg)) {
@@ -123,6 +188,19 @@ export class JellystatConnector implements Connector {
         throw new Error(`Jellystat ${version} is reachable, but ${PATHS.libraries} failed: ${msg.split('\n')[0]}`)
       }
     })
+  }
+
+  async libraries(timeoutMs?: number): Promise<JsLibrary[]> {
+    const payload = await request<
+      Array<{ Id?: string; Name?: string; CollectionType?: string | null }> | JsPage<never>
+    >(this.creds.baseUrl, PATHS.libraries, {
+      headers: this.headers,
+      retries: 0,
+      ...(timeoutMs ? { timeoutMs } : {}),
+    })
+    return rows(payload as Array<{ Id?: string; Name?: string; CollectionType?: string | null }>)
+      .filter((l) => l.Id)
+      .map((l) => ({ id: l.Id as string, name: l.Name ?? '', collectionType: l.CollectionType ?? null }))
   }
 
   /** Escape hatch for confirming this instance's real API shape from the UI. */
@@ -140,7 +218,7 @@ export class JellystatConnector implements Connector {
    * outside the window, so a long-lived instance does not have to be read in
    * full to answer "anything in the last 90 days?".
    */
-  private async *activityPages(): AsyncGenerator<JsPlaybackRow[]> {
+  private async *activityPages(signal?: AbortSignal): AsyncGenerator<JsPlaybackRow[]> {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const payload = await request<JsPlaybackRow[] | JsPage<JsPlaybackRow>>(
         this.creds.baseUrl,
@@ -148,6 +226,7 @@ export class JellystatConnector implements Connector {
         {
           headers: this.headers,
           query: { size: PAGE_SIZE, page, sort: 'ActivityDateInserted', desc: true },
+          ...(signal ? { signal } : {}),
         },
       )
       const batch = rows(payload)
@@ -161,45 +240,77 @@ export class JellystatConnector implements Connector {
   }
 
   /**
-   * Pulls recent playback activity and folds it into per-item aggregates.
-   * Tolerates the several key spellings Jellystat has used for the item id.
+   * Pulls playback activity and folds it into per-item aggregates.
+   *
+   * An episode play is credited to **both** the series and the season, because
+   * `media_items` holds a row for each and a season would otherwise never show a
+   * play count. The episode's own id is deliberately ignored: nothing caches
+   * episodes, so aggregating under it would produce rows that match nothing.
+   *
+   * The log is always read back at least 90 days regardless of `sinceDays`, so
+   * `plays30d`/`plays90d`/`uniqueUsers90d` mean what they say; `playsInWindow` is
+   * the only field that tracks `sinceDays`.
    */
-  async playbackAggregates(sinceDays = 90, now = Date.now()): Promise<Map<string, PlaybackAggregate>> {
+  async playbackAggregates(
+    sinceDays = 90,
+    now = Date.now(),
+    signal?: AbortSignal,
+  ): Promise<Map<string, PlaybackAggregate>> {
     const out = new Map<string, PlaybackAggregate>()
     const cutoff30 = now - 30 * 86_400_000
+    const cutoff90 = now - 90 * 86_400_000
     const cutoffWindow = now - sinceDays * 86_400_000
+    const readUntil = Math.min(cutoffWindow, cutoff90)
     const users = new Map<string, Set<string>>()
 
-    for await (const batch of this.activityPages()) {
+    for await (const batch of this.activityPages(signal)) {
       let allOlder = batch.length > 0
       for (const row of batch) {
-        const id = row.NowPlayingItemId ?? row.EpisodeId ?? row.ItemId
         const parsed = row.ActivityDateInserted ? Date.parse(row.ActivityDateInserted) : NaN
         const ts = Number.isNaN(parsed) ? null : parsed
-        if (ts === null || ts >= cutoffWindow) allOlder = false
-        if (!id) continue
-        if (ts !== null && ts < cutoffWindow) continue
+        if (ts === null || ts >= readUntil) allOlder = false
+        if (ts !== null && ts < readUntil) continue
 
-        let agg = out.get(id)
-        if (!agg) {
-          agg = { jellyfinId: id, playsTotal: 0, plays30d: 0, plays90d: 0, uniqueUsers90d: 0, lastPlayedAt: null }
-          out.set(id, agg)
-        }
+        // `ItemId` is not sent by 1.1.11; kept as a tolerated alternative spelling.
+        const ids = [row.NowPlayingItemId ?? row.ItemId, row.SeasonId].filter(
+          (id): id is string => typeof id === 'string' && id.length > 0,
+        )
+        const seconds = Number(row.PlaybackDuration)
 
-        agg.playsTotal += 1
-        if (ts !== null) {
-          if (ts >= cutoff30) agg.plays30d += 1
-          agg.plays90d += 1
-          if (agg.lastPlayedAt === null || ts > agg.lastPlayedAt) agg.lastPlayedAt = ts
-          if (row.UserId) {
-            const set = users.get(id) ?? new Set<string>()
-            set.add(row.UserId)
-            users.set(id, set)
+        for (const id of ids) {
+          let agg = out.get(id)
+          if (!agg) {
+            agg = {
+              jellyfinId: id,
+              playsInWindow: 0,
+              plays30d: 0,
+              plays90d: 0,
+              uniqueUsers90d: 0,
+              lastPlayedAt: null,
+              secondsInWindow: 0,
+            }
+            out.set(id, agg)
+          }
+
+          const inWindow = ts === null || ts >= cutoffWindow
+          if (inWindow) {
+            agg.playsInWindow += 1
+            if (Number.isFinite(seconds)) agg.secondsInWindow += seconds
+          }
+          if (ts !== null) {
+            if (ts >= cutoff30) agg.plays30d += 1
+            if (ts >= cutoff90) agg.plays90d += 1
+            if (agg.lastPlayedAt === null || ts > agg.lastPlayedAt) agg.lastPlayedAt = ts
+            if (row.UserId && ts >= cutoff90) {
+              const set = users.get(id) ?? new Set<string>()
+              set.add(row.UserId)
+              users.set(id, set)
+            }
           }
         }
       }
-      // Sorted newest-first, so once a whole page predates the window there is
-      // nothing left to read.
+      // Sorted newest-first (verified: the API honours sort/desc), so once a whole
+      // page predates the read window there is nothing left to read.
       if (allOlder) break
     }
 
@@ -210,19 +321,64 @@ export class JellystatConnector implements Connector {
     return out
   }
 
-  /** Last-played timestamps for one library, keyed by Jellyfin item id. */
-  async libraryLastPlayed(libraryId: string): Promise<Map<string, number>> {
+  /**
+   * Jellystat's own lifetime counters for every tracked item, keyed by Jellyfin
+   * id. Cheaper and more accurate than counting log rows, which only reach back
+   * as far as the window — but series/movie level only, so seasons are absent.
+   */
+  async libraryPlayTotals(libraryIds?: string[]): Promise<Map<string, ItemPlayTotals>> {
+    const ids = libraryIds ?? (await this.libraries()).map((l) => l.id)
+    const out = new Map<string, ItemPlayTotals>()
+    for (const libraryId of ids) {
+      const payload = await this.raw<Array<Record<string, unknown>> | JsPage<Record<string, unknown>>>(
+        PATHS.libraryItemsWithStats,
+        { libraryid: libraryId },
+      )
+      for (const row of rows(payload)) {
+        const id = row['Id'] as string | undefined
+        if (!id) continue
+        const size = Number(row['Size'])
+        out.set(id, {
+          jellyfinId: id,
+          timesPlayed: Number(row['times_played']) || 0,
+          secondsPlayed: Number(row['total_play_time']) || 0,
+          sizeBytes: Number.isFinite(size) && size > 0 ? size : null,
+          archived: row['archived'] === true,
+        })
+      }
+    }
+    return out
+  }
+
+  /**
+   * Last-played timestamps for one library, keyed by Jellyfin **series or movie**
+   * id (the endpoint reports no season id).
+   *
+   * Two traps, both verified against 1.1.11: `LastPlayed` is a Postgres interval
+   * — an age, not a timestamp — so it is converted against `now`; and the endpoint
+   * returns one row per episode *per user*, unordered, so the newest has to be
+   * chosen explicitly rather than by last-write-wins.
+   */
+  async libraryLastPlayed(libraryId: string, now = Date.now()): Promise<Map<string, number>> {
     const payload = await this.raw<Array<Record<string, unknown>> | JsPage<Record<string, unknown>>>(
       PATHS.libraryLastPlayed,
       { libraryid: libraryId },
     )
     const out = new Map<string, number>()
     for (const row of rows(payload)) {
-      const id = (row['Id'] ?? row['ItemId'] ?? row['EpisodeId']) as string | undefined
-      const raw = (row['LastPlayed'] ?? row['ActivityDateInserted'] ?? row['last_played']) as string | undefined
-      if (!id || !raw) continue
-      const ts = Date.parse(raw)
-      if (!Number.isNaN(ts)) out.set(id, ts)
+      const id = row['Id'] as string | undefined
+      if (!id) continue
+      const raw = row['LastPlayed'] ?? row['ActivityDateInserted'] ?? row['last_played']
+      let ts: number | null = null
+      if (raw && typeof raw === 'object') {
+        ts = now - intervalToMs(raw as JsInterval)
+      } else if (typeof raw === 'string') {
+        const parsed = Date.parse(raw)
+        ts = Number.isNaN(parsed) ? null : parsed
+      }
+      if (ts === null) continue
+      const seen = out.get(id)
+      if (seen === undefined || ts > seen) out.set(id, ts)
     }
     return out
   }
