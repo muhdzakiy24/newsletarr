@@ -6,7 +6,7 @@ wrong when editing.
 ## Commands
 
 ```bash
-npm run dev            # API :8787 + Vite :5173 (proxies /api)
+npm run dev            # API :3901 + Vite :5173 (proxies /api)
 npm run typecheck      # shared build + tsc --noEmit on server and web
 npm run build          # full production build
 npm run db:migrate     # apply migrations manually (the server also does this on boot)
@@ -14,6 +14,9 @@ npm run db:migrate     # apply migrations manually (the server also does this on
 
 Native modules (`better-sqlite3`, `sharp`) need install scripts approved:
 `npm approve-scripts better-sqlite3 && npm approve-scripts sharp && npm install`.
+
+After **any Node major upgrade**, both need rebuilding or the server dies at boot with
+`ERR_DLOPEN_FAILED` / `NODE_MODULE_VERSION` mismatch: `npm rebuild better-sqlite3 sharp`.
 
 Running the server needs `APP_SECRET` in the environment or it exits with a validation error.
 
@@ -30,6 +33,14 @@ Running the server needs `APP_SECRET` in the environment or it exits with a vali
 - **Never log or return a decrypted secret.** `redact()` in `crypto/secrets.ts` is wired into the
   Fastify error serializer and the job/audit detail writers. Connection endpoints return `hasSecret`,
   never the value.
+- **Two hardcoded strings are key-derivation inputs, not labels.** The scrypt salt in
+  `crypto/secrets.ts` (`'newsletarr:secretbox:v1'`) and the `VERSION` envelope prefix. Editing either
+  makes every stored credential undecryptable. Rename only with a version bump and a re-entry path.
+  `env.ts`'s `dbPath` is the same class of trap: changing the filename orphans an existing database
+  instead of erroring.
+- **New `/api` routes are private by default.** `PUBLIC_ROUTES` in `app.ts` is an explicit allow-list
+  checked in an `onRequest` hook. Adding a route means it requires a session unless you add it there —
+  which is the intended direction of the mistake. `req.user` is set on every request.
 - **Zod schemas live in `packages/shared`** when both sides need them. Putting a request shape only in
   the server is what lets the preview pane and the send path drift apart.
 
@@ -51,6 +62,21 @@ Discord's per-webhook bucket is narrow; 429s are retried from `retry_after`. `se
 `wait=true` because that is the only way to learn the message id needed for later edits. Multipart
 bodies must not set `Content-Type` — `FormData` supplies its own boundary.
 
+**Jellystat (`connectors/jellystat.ts`).** Paths came off a live **1.1.11** `/swagger/` document (the
+spec is inlined in `swagger-ui-init.js`, not served as `swagger.json`). Two traps: statistics live
+under `/stats`, not `/api` — only `getItemHistory` and `getLibraries` are `/api` — and auth middleware
+runs *before* routing, so a wrong path answers **401, never 404**. You cannot probe for a path by
+status code; the Swagger document is the only authority. Body params are lower-case (`libraryid`,
+`itemid`). Response schemas are absent from the spec, so the row field names are inferred and every
+reader tolerates both a bare array and a `{ results }` envelope.
+
+**Auth (`auth/*`, `routes/auth.ts`).** Passwords use **Node's built-in scrypt on purpose** — do not
+swap in argon2 or bcrypt, both are native addons and a Node upgrade that breaks the login path locks
+you out of the app. Sessions store `sha256(token)`, never the token. Cookie `secure` is computed
+per-request from `req.protocol`; hardcoding `true` breaks plain-HTTP LAN installs silently. The
+single-admin invariant is enforced by the `singleton` column in migration 0002, so `POST
+/api/setup/admin` racing itself fails at the database rather than creating a second account.
+
 **Removal state machine (`shared/retention.ts`).** `candidate → approved → announced → executing →
 removed`, with `spared` and `failed` as exits. `EXECUTABLE_FROM` is deliberately just `['announced']`.
 When milestone 5 lands the executor, the notice-period check belongs in the same transaction as the
@@ -59,5 +85,4 @@ state transition — not in a route handler.
 ## Not yet built
 
 Milestones 3–6 in the README: template engine, issue lifecycle, retention queue, Upcoming. The
-scheduler has commented hook points for the monthly publish and the daily removal sweep. There is no
-auth on the web UI.
+scheduler has commented hook points for the monthly publish and the daily removal sweep.

@@ -1,10 +1,13 @@
-import { useState } from 'react'
-import { api, useAsync } from './api.js'
-import { Banner, StatusDot } from './components/ui.js'
+import { useEffect, useState } from 'react'
+import type { AuthState, SessionUser } from '@newsletarr/shared'
+import { ApiError, UNAUTHENTICATED_EVENT, api, useAsync } from './api.js'
+import { Banner, Button, Field, Input, Spinner, StatusDot } from './components/ui.js'
 import { ConnectionsPage } from './pages/Connections.js'
 import { ChannelsPage } from './pages/Channels.js'
 import { LibraryPage } from './pages/Library.js'
 import { CollagePage } from './pages/Collage.js'
+import { LoginPage } from './pages/Login.js'
+import { SetupPage } from './pages/Setup.js'
 
 const TABS = [
   { id: 'connections', label: 'Connections' },
@@ -18,7 +21,145 @@ type TabId = (typeof TABS)[number]['id']
 /** Milestone 1 shell. Newsletters, retention queue and issue history land in 3–5. */
 const PLANNED = ['Newsletters', 'Leaving queue', 'History']
 
+/**
+ * Three screens behind one gate: the wizard until an admin exists and setup has
+ * been dismissed, the login form until there is a session, then the app. Decided
+ * from a single `/api/auth/state` call so there is no flash of the wrong screen.
+ */
 export function App() {
+  const { data, error, loading } = useAsync(() => api.authState(), [])
+  const [override, setOverride] = useState<AuthState | null>(null)
+  const state = override ?? data
+
+  // A session that expires mid-session (or is revoked by a password change on
+  // another device) surfaces as a 401 on whatever call happens next.
+  useEffect(() => {
+    const onUnauthenticated = () =>
+      setOverride((prev) =>
+        prev || data ? { ...(prev ?? (data as AuthState)), authenticated: false, user: null } : null,
+      )
+    window.addEventListener(UNAUTHENTICATED_EVENT, onUnauthenticated)
+    return () => window.removeEventListener(UNAUTHENTICATED_EVENT, onUnauthenticated)
+  }, [data])
+
+  if (loading && !state) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Spinner />
+      </div>
+    )
+  }
+
+  if (!state) {
+    return (
+      <div className="mx-auto max-w-md px-5 py-16">
+        <Banner kind="error">Cannot reach the API{error ? `: ${error.message}` : '.'}</Banner>
+      </div>
+    )
+  }
+
+  if (!state.configured || !state.setupComplete) {
+    return <SetupPage state={state} onState={setOverride} />
+  }
+
+  if (!state.authenticated || !state.user) {
+    return <LoginPage onAuthenticated={setOverride} />
+  }
+
+  return <Dashboard user={state.user} onSignedOut={setOverride} />
+}
+
+function AccountMenu({ user, onSignedOut }: { user: SessionUser; onSignedOut: (state: AuthState) => void }) {
+  const [open, setOpen] = useState(false)
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const changePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setMessage(null)
+    try {
+      const res = await api.changePassword(current, next)
+      setCurrent('')
+      setNext('')
+      setMessage({
+        kind: 'ok',
+        text: res.sessionsRevoked
+          ? `Password changed. ${res.sessionsRevoked} other session(s) signed out.`
+          : 'Password changed.',
+      })
+    } catch (err) {
+      setMessage({ kind: 'error', text: err instanceof ApiError ? err.message : 'Could not reach the server.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const signOut = async () => {
+    try {
+      onSignedOut(await api.logout())
+    } catch {
+      // Logging out is best-effort; drop the local session either way.
+      onSignedOut({ configured: true, authenticated: false, setupComplete: true, user: null })
+    }
+  }
+
+  return (
+    <div className="relative">
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="rounded-lg border border-[var(--color-line)] px-2 py-1 text-xs hover:bg-[var(--color-surface-2)]"
+        >
+          {user.username}
+        </button>
+        <Button variant="ghost" onClick={signOut}>
+          Sign out
+        </Button>
+      </div>
+
+      {open ? (
+        <form
+          onSubmit={changePassword}
+          className="absolute right-0 z-10 mt-2 w-72 space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface-1)] p-4 shadow-xl"
+        >
+          <p className="text-xs font-semibold tracking-wide text-[var(--color-ink-dim)] uppercase">
+            Change password
+          </p>
+          {message ? <Banner kind={message.kind}>{message.text}</Banner> : null}
+          <Field label="Current password">
+            <Input
+              type="password"
+              value={current}
+              onChange={(e) => setCurrent(e.target.value)}
+              autoComplete="current-password"
+            />
+          </Field>
+          <Field label="New password">
+            <Input
+              type="password"
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+              autoComplete="new-password"
+            />
+          </Field>
+          <div className="flex items-center gap-2">
+            <Button type="submit" variant="primary" disabled={busy || !current || !next}>
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+            <Button variant="ghost" onClick={() => setOpen(false)}>
+              Close
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  )
+}
+
+function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (state: AuthState) => void }) {
   const [tab, setTab] = useState<TabId>('connections')
   const [selection, setSelection] = useState<string[]>([])
   const health = useAsync(() => api.health(), [])
@@ -35,18 +176,21 @@ export function App() {
             Netflix-style monthly posts to Discord — new, leaving, and upcoming.
           </p>
         </div>
-        {health.data ? (
-          <div className="flex items-center gap-3 text-xs text-[var(--color-ink-dim)]">
-            <span className="flex items-center gap-1.5">
-              <StatusDot ok={health.data.ok} />
-              {health.data.ok ? 'Ready' : 'Setup incomplete'}
-            </span>
-            <span>TZ {health.data.timezone}</span>
-            {health.data.deleteDryRun ? (
-              <span className="rounded bg-[#3a2f16] px-1.5 py-0.5 font-semibold text-[#f0dda1]">DRY RUN</span>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-4">
+          {health.data ? (
+            <div className="flex items-center gap-3 text-xs text-[var(--color-ink-dim)]">
+              <span className="flex items-center gap-1.5">
+                <StatusDot ok={health.data.ok} />
+                {health.data.ok ? 'Ready' : 'Setup incomplete'}
+              </span>
+              <span>TZ {health.data.timezone}</span>
+              {health.data.deleteDryRun ? (
+                <span className="rounded bg-[#3a2f16] px-1.5 py-0.5 font-semibold text-[#f0dda1]">DRY RUN</span>
+              ) : null}
+            </div>
+          ) : null}
+          <AccountMenu user={user} onSignedOut={onSignedOut} />
+        </div>
       </header>
 
       {health.error ? (

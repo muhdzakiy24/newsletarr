@@ -7,7 +7,7 @@ const RawEnv = z.object({
   APP_SECRET: z.string().min(16, 'APP_SECRET must be at least 16 characters — see .env.example'),
   DATA_DIR: z.string().default('./data'),
   HOST: z.string().default('0.0.0.0'),
-  PORT: z.coerce.number().int().min(1).max(65535).default(8787),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3901),
   TZ: z.string().default('UTC'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   WEB_ORIGIN: z.string().default('http://localhost:5173'),

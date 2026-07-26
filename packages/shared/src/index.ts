@@ -1,3 +1,4 @@
+export * from './auth.js'
 export * from './connections.js'
 export * from './media.js'
 export * from './retention.js'

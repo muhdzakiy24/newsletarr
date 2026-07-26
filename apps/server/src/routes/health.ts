@@ -7,7 +7,18 @@ import { recentAudit, recentJobRuns } from '../services/jobs.js'
 const startedAt = Date.now()
 
 export const healthRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/api/health', async () => {
+  app.get('/api/health', async (req) => {
+    // This route is public so the container HEALTHCHECK can reach it without
+    // credentials, which means an anonymous caller must not learn the shape of
+    // the install. Liveness only until signed in.
+    if (!req.user) {
+      return {
+        ok: true,
+        version: '0.1.0',
+        uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+      }
+    }
+
     const rows = db.select().from(schema.connections).all()
     const byKind = new Map(rows.map((r) => [r.kind, r]))
 

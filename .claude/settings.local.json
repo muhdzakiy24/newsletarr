@@ -15,7 +15,9 @@
       "Bash(npx tsx -e ' *)",
       "Bash(pkill -f \"index\\\\.ts$\")",
       "Bash(echo \"=== full build exit: $? ===\")",
-      "Bash(pkill -f \"dist/index\\\\.js$\")"
+      "Bash(pkill -f \"dist/index\\\\.js$\")",
+      "Bash(git checkout *)",
+      "WebFetch(domain:jellystat.skyguardian.party)"
     ]
   }
 }
