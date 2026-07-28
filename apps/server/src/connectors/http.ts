@@ -1,4 +1,5 @@
 import { redact } from '../crypto/secrets.js'
+import { sleep } from '../util.js'
 
 export class UpstreamError extends Error {
   constructor(
@@ -32,8 +33,6 @@ export function joinUrl(baseUrl: string, path: string, query?: RequestOptions['q
   }
   return url.toString()
 }
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 export async function request<T>(baseUrl: string, path: string, opts: RequestOptions = {}): Promise<T> {
   const method = opts.method ?? 'GET'

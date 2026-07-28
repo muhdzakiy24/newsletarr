@@ -13,28 +13,26 @@ export function seedDefaults(log: (msg: string) => void = console.log): void {
     const now = Date.now()
     for (const section of SectionKind.options) {
       const meta = SECTION_META[section]
+      // `{{sectionLabel}}` and `{{periodLabel}}` rather than hardcoded "month"
+      // wording, so switching a target to weekly does not require re-editing
+      // every template.
       const config: TemplateConfig = TemplateConfig.parse({
-        titleTemplate:
-          section === 'upcoming'
-            ? '{{emoji}} Coming in {{monthName}}'
-            : section === 'leaving'
-              ? '{{emoji}} Leaving {{monthName}} {{year}}'
-              : '{{emoji}} New in {{monthName}} {{year}}',
+        titleTemplate: '{{emoji}} {{sectionLabel}} — {{periodLabel}}',
         introTemplate:
           section === 'leaving'
-            ? 'Last chance — these titles are scheduled to leave the server. Watch them before they go.'
+            ? 'Last chance — these titles are scheduled to leave {{serverName}}. Watch them before they go.'
             : section === 'upcoming'
-              ? 'On the way next month:'
+              ? 'On the way:'
               : '',
         itemTemplate:
           section === 'leaving'
-            ? '**{{title}}**{{#year}} ({{year}}){{/year}} — leaves {{leavingDate}}'
+            ? '**{{title}}**{{#seasonLabel}} {{seasonLabel}}{{/seasonLabel}} — leaves {{leavingDate}}'
             : section === 'upcoming'
-              ? '**{{title}}** — {{releaseDate}}'
-              : '**{{title}}**{{#year}} ({{year}}){{/year}}',
+              ? '**{{title}}**{{#seasonLabel}} {{seasonLabel}}{{/seasonLabel}} — {{releaseDate}}'
+              : '**{{title}}**{{#seasonLabel}} {{seasonLabel}}{{/seasonLabel}}{{#year}} ({{year}}){{/year}}',
         color: meta.defaultColor,
         maxItems: 30,
-        collage: CollageLayout.parse({}),
+        collage: CollageLayout.parse({ badge: section === 'leaving' ? 'leavingDate' : 'none' }),
       })
 
       db.insert(schema.templates)

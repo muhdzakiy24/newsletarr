@@ -4,72 +4,32 @@ import { LibraryQuery, type LibraryEntry, type MediaItemWithStats } from '@newsl
 import { db, schema } from '../db/index.js'
 import { syncJellyfinLibrary } from '../services/sync.js'
 import { lastJobRun } from '../services/jobs.js'
+import { seasonNumber } from '../services/seasons.js'
+import { parseJson, parseOr400 } from '../util.js'
 
+/**
+ * Row → API shape. `media_items` and `play_stats` hold no secrets and their
+ * columns match `MediaItemWithStats` one-for-one, so the only real work is
+ * swapping the `genres_json` column for the parsed array.
+ */
 function rowToItem(
   row: typeof schema.mediaItems.$inferSelect,
   stats: typeof schema.playStats.$inferSelect | null,
 ): MediaItemWithStats {
-  let genres: string[] = []
-  try {
-    genres = JSON.parse(row.genresJson) as string[]
-  } catch {
-    genres = []
-  }
+  const { genresJson, ...rest } = row
   return {
-    id: row.id,
-    jellyfinId: row.jellyfinId,
+    ...rest,
     kind: row.kind as MediaItemWithStats['kind'],
-    parentId: row.parentId,
-    title: row.title,
-    sortTitle: row.sortTitle,
-    year: row.year,
-    overview: row.overview,
-    tmdbId: row.tmdbId,
-    tvdbId: row.tvdbId,
-    imdbId: row.imdbId,
-    libraryId: row.libraryId,
-    libraryName: row.libraryName,
-    dateCreated: row.dateCreated,
-    runtimeMin: row.runtimeMin,
-    officialRating: row.officialRating,
-    communityRating: row.communityRating,
-    genres,
-    posterTag: row.posterTag,
-    isFavorite: row.isFavorite,
-    sizeBytes: row.sizeBytes,
-    childCount: row.childCount,
-    lastSyncedAt: row.lastSyncedAt,
-    removedFromJellyfinAt: row.removedFromJellyfinAt,
-    stats: stats
-      ? {
-          mediaItemId: stats.mediaItemId,
-          source: stats.source as 'jellystat' | 'jellyfin',
-          playsTotal: stats.playsTotal,
-          plays30d: stats.plays30d,
-          plays90d: stats.plays90d,
-          uniqueUsers90d: stats.uniqueUsers90d,
-          lastPlayedAt: stats.lastPlayedAt,
-          refreshedAt: stats.refreshedAt,
-        }
-      : null,
+    genres: parseJson<string[]>(genresJson, []),
+    stats: stats ? { ...stats, source: stats.source as 'jellystat' | 'jellyfin' } : null,
   }
 }
 
-/**
- * Season ordering key. `media_items` has no season number — Jellyfin gives one,
- * but only the name survives the sync — so the number is read back out of
- * "Season 12" / the numeric SortName. Anything without a number ("Specials")
- * sorts last, then alphabetically.
- */
-function seasonSortKey(item: MediaItemWithStats): [number, string] {
-  const num = /\d+/.exec(item.title)?.[0] ?? /\d+/.exec(item.sortTitle ?? '')?.[0]
-  return [num === undefined ? Number.MAX_SAFE_INTEGER : Number(num), item.title]
-}
-
+/** Anything without a number in its name ("Specials") sorts last, then alphabetically. */
 function bySeasonOrder(a: MediaItemWithStats, b: MediaItemWithStats): number {
-  const [an, at] = seasonSortKey(a)
-  const [bn, bt] = seasonSortKey(b)
-  return an - bn || at.localeCompare(bt)
+  const an = seasonNumber(a) ?? Number.MAX_SAFE_INTEGER
+  const bn = seasonNumber(b) ?? Number.MAX_SAFE_INTEGER
+  return an - bn || a.title.localeCompare(b.title)
 }
 
 /** Loads rows by id with their play stats, in one query. */
@@ -149,10 +109,8 @@ function groupSeasons(matches: MediaItemWithStats[], includeRemoved: boolean): L
 }
 
 export const libraryRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/api/library', async (req, reply) => {
-    const parsed = LibraryQuery.safeParse(req.query)
-    if (!parsed.success) return reply.code(400).send({ error: 'Invalid query', issues: parsed.error.issues })
-    const q = parsed.data
+  app.get('/api/library', async (req) => {
+    const q = parseOr400(LibraryQuery, req.query)
 
     const filters = []
     if (!q.includeRemoved) filters.push(isNull(schema.mediaItems.removedFromJellyfinAt))

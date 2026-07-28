@@ -7,6 +7,7 @@ import { decryptSecret, encryptSecret } from '../crypto/secrets.js'
 import { publisher } from '../publish/webhookPublisher.js'
 import { parseWebhookUrl } from '../publish/webhookPublisher.js'
 import { audit } from '../services/jobs.js'
+import { parseOr400 } from '../util.js'
 
 function toPublic(row: typeof schema.discordTargets.$inferSelect): DiscordTargetPublic {
   return {
@@ -38,9 +39,7 @@ export const discordRoutes: FastifyPluginAsync = async (app) => {
   })
 
   app.post('/api/discord/targets', async (req, reply) => {
-    const parsed = DiscordTargetInput.safeParse(req.body)
-    if (!parsed.success) return reply.code(400).send({ error: 'Invalid input', issues: parsed.error.issues })
-    const input = parsed.data
+    const input = parseOr400(DiscordTargetInput, req.body)
     if (!input.webhookUrl) return reply.code(400).send({ error: 'A webhook URL is required.' })
 
     try {
@@ -97,9 +96,7 @@ export const discordRoutes: FastifyPluginAsync = async (app) => {
     const row = db.select().from(schema.discordTargets).where(eq(schema.discordTargets.id, req.params.id)).get()
     if (!row) return reply.code(404).send({ error: 'Target not found' })
 
-    const parsed = DiscordTargetInput.partial().safeParse(req.body)
-    if (!parsed.success) return reply.code(400).send({ error: 'Invalid input', issues: parsed.error.issues })
-    const input = parsed.data
+    const input = parseOr400(DiscordTargetInput.partial(), req.body)
 
     const values: Partial<typeof schema.discordTargets.$inferInsert> = { updatedAt: Date.now() }
     if (input.label !== undefined) values.label = input.label

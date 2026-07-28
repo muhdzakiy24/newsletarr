@@ -10,6 +10,7 @@ npm run dev            # API :3901 + Vite :5173 (proxies /api)
 npm run typecheck      # shared build + tsc --noEmit on server and web
 npm run build          # full production build
 npm run db:migrate     # apply migrations manually (the server also does this on boot)
+npm test -w @newsletarr/server   # node:test, TZ-pinned — period math and the template engine
 ```
 
 Native modules (`better-sqlite3`, `sharp`) need install scripts approved:
@@ -97,6 +98,26 @@ per-request from `req.protocol`; hardcoding `true` breaks plain-HTTP LAN install
 single-admin invariant is enforced by the `singleton` column in migration 0002, so `POST
 /api/setup/admin` racing itself fails at the database rather than creating a second account.
 
+**Issue assembly (`services/issue.ts`).** `renderIssue()` is called by both the preview endpoint and
+`publishIssue()` — that shared call is the entire basis for "preview == what ships", so never add a
+publish-only branch inside it. Traps:
+
+- **Periods are local-time, end-exclusive `[start, end)`** (`services/period.ts`). `TZ` from `.env`
+  is already applied to the process by `loadEnvFile`, so plain `Date` component math is correct;
+  don't reach for a date library. The ISO week number comes off the week's **Thursday** (`+3` from
+  the Monday-based day index, not `+4`) — get that wrong and only the year-boundary week is wrong,
+  which is exactly the bug nobody notices until January. `newsletter.test.ts` pins it.
+- **`{{periodLabel}}`, not `{{monthName}} {{year}}`.** The month tokens still exist, but a template
+  using them reads as a lie under a weekly cadence. Migration 0004 rewrote the seeded templates that
+  no human had edited (`updated_at = created_at`); anything edited was deliberately left alone.
+- **Idempotency is `targetId:periodKey`** on a UNIQUE column, so a double-click loses at the database.
+  A resend reuses the messages already on Discord whenever the prior attempt was `failed` or
+  `publishing` — a publish that died on message 2 of 3 must not repost message 1.
+- **`approved → announced` happens only in `publishIssue`**, in the same transaction that marks the
+  issue published. It is the gate the whole deletion design rests on; nothing else may set it.
+- The template engine (`render/template.ts`) treats `0` and `''` as absent in `{{#token}}` blocks,
+  and conditional blocks **do not nest**.
+
 **Removal state machine (`shared/retention.ts`).** `candidate → approved → announced → executing →
 removed`, with `spared` and `failed` as exits. `EXECUTABLE_FROM` is deliberately just `['announced']`.
 When milestone 5 lands the executor, the notice-period check belongs in the same transaction as the
@@ -104,5 +125,10 @@ state transition — not in a route handler.
 
 ## Not yet built
 
-Milestones 3–6 in the README: template engine, issue lifecycle, retention queue, Upcoming. The
-scheduler has commented hook points for the monthly publish and the daily removal sweep.
+Milestones 4–6 in the README: scheduling, retention queue, Upcoming. The scheduler still has
+commented hook points for the periodic publish and the daily removal sweep — `publishIssue()` is
+what the first one should call.
+
+The Leaving and Upcoming sections read from `removals` and `upcoming_items`, which nothing populates
+yet, so today they render empty and `hideWhenEmpty` drops them. Those milestones fill the tables;
+the newsletter side needs no change.

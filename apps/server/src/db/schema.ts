@@ -133,7 +133,11 @@ export const templates = sqliteTable('templates', {
 
 export const issues = sqliteTable('issues', {
   id: text('id').primaryKey(),
+  /** Cadence-tagged period key: `2026-07` monthly, `2026-W31` weekly. */
   period: text('period').notNull(),
+  cadence: text('cadence').notNull().default('monthly'),
+  periodStart: integer('period_start'),
+  periodEnd: integer('period_end'),
   state: text('state').notNull().default('draft'),
   targetId: text('target_id').notNull(),
   scheduledFor: integer('scheduled_for'),

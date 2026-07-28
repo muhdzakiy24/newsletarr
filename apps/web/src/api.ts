@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import type {
   AuthState,
+  Cadence,
   ConnectionKind,
   ConnectionPublic,
   DiscordTargetPublic,
   HealthReport,
   LibraryResponse,
   ProbeResult,
+  RenderedIssue,
+  ResolvedPeriod,
+  SectionKind,
   SyncSummary,
+  Template,
+  TemplateConfig,
 } from '@newsletarr/shared'
 
 export class ApiError extends Error {
@@ -113,6 +119,47 @@ export const api = {
       missingPosters: string[]
       warnings: string[]
     }>('/api/render/collage', { method: 'POST', body: JSON.stringify(body) }),
+
+  templates: () => call<Template[]>('/api/templates'),
+  saveTemplate: (id: string, body: { name?: string; enabled?: boolean; config?: TemplateConfig }) =>
+    call<{ template: Template; warnings: string[] }>(`/api/templates/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  period: (cadence: Cadence, anchor?: number) =>
+    call<ResolvedPeriod>(`/api/newsletter/period?cadence=${cadence}${anchor ? `&anchor=${anchor}` : ''}`),
+  previewIssue: (body: { cadence: Cadence; anchor?: number; sections: SectionKind[] }) =>
+    call<RenderedIssue>('/api/newsletter/preview', { method: 'POST', body: JSON.stringify(body) }),
+  sendIssue: (body: {
+    cadence: Cadence
+    anchor?: number
+    sections: SectionKind[]
+    targetId: string
+    mode?: 'create' | 'update'
+  }) =>
+    call<{
+      issueId: string
+      period: string
+      periodLabel: string
+      messageIds: string[]
+      updated: boolean
+      warnings: string[]
+    }>('/api/newsletter/send', { method: 'POST', body: JSON.stringify(body) }),
+  issues: () =>
+    call<
+      Array<{
+        id: string
+        period: string
+        cadence: Cadence
+        state: string
+        targetLabel: string
+        publishedAt: number | null
+        error: string | null
+        createdAt: number
+        sections: Array<{ section: SectionKind; count: number }>
+      }>
+    >('/api/issues'),
 }
 
 /** Minimal data-fetching hook — enough for this app without pulling in a query library. */

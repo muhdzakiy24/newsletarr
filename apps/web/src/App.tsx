@@ -6,6 +6,7 @@ import { ConnectionsPage } from './pages/Connections.js'
 import { ChannelsPage } from './pages/Channels.js'
 import { LibraryPage } from './pages/Library.js'
 import { CollagePage } from './pages/Collage.js'
+import { NewsletterPage } from './pages/Newsletter.js'
 import { LoginPage } from './pages/Login.js'
 import { SetupPage } from './pages/Setup.js'
 
@@ -14,12 +15,13 @@ const TABS = [
   { id: 'channels', label: 'Channels' },
   { id: 'library', label: 'Library' },
   { id: 'collage', label: 'Collage' },
+  { id: 'newsletter', label: 'Newsletters' },
 ] as const
 
 type TabId = (typeof TABS)[number]['id']
 
-/** Milestone 1 shell. Newsletters, retention queue and issue history land in 3–5. */
-const PLANNED = ['Newsletters', 'Leaving queue', 'History']
+/** Still to come: the retention queue (milestone 5) and Upcoming (milestone 6). */
+const PLANNED = ['Leaving queue']
 
 /**
  * Three screens behind one gate: the wizard until an admin exists and setup has
@@ -242,6 +244,7 @@ function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (sta
         <LibraryPage selection={selection} onToggle={toggle} onToggleMany={setMany} />
       ) : null}
       {tab === 'collage' ? <CollagePage selection={selection} onClear={() => setSelection([])} /> : null}
+      {tab === 'newsletter' ? <NewsletterPage /> : null}
     </div>
   )
 }

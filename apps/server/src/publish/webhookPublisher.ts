@@ -1,5 +1,6 @@
 import type { ProbeResult } from '@newsletarr/shared'
 import { redact } from '../crypto/secrets.js'
+import { sleep } from '../util.js'
 import type {
   DiscordPublisher,
   OutboundMessage,
@@ -33,8 +34,6 @@ export function parseWebhookUrl(url: string): { id: string; token: string } {
   }
   return { id: m[1] as string, token: m[2] as string }
 }
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /**
  * Webhook-based publisher. Chosen over a gateway bot because newsletters are

@@ -23,9 +23,9 @@ Named to sit alongside Radarr, Sonarr and the rest of the \*arr shelf. It talks 
 > Read the rest of this file with that in mind. It is unusually well-documented for a project whose
 > author has not yet read all of it.
 
-Status: **milestone 1 complete** (see [Roadmap](#roadmap)). Connections, library sync, the collage
-renderer, Discord delivery and single-admin auth all work. Newsletter assembly and the retention
-queue are next.
+Status: **milestone 3 complete** (see [Roadmap](#roadmap)). Connections, library sync, the collage
+renderer, Discord delivery, single-admin auth, and newsletter assembly with a live preview and a
+manual send all work, weekly or monthly. Scheduling and the retention queue are next.
 
 ---
 
@@ -195,6 +195,11 @@ Everything except the four rows marked *public* requires a session cookie.
 | `GET` | `/api/library` | Search, filter, sort; joins playback stats |
 | `POST` | `/api/library/sync` | Pull from Jellyfin (idempotent; soft-deletes vanished items) |
 | `POST` | `/api/render/collage` | The preview pane's endpoint — same code path publishing uses |
+| `GET/PUT` | `/api/templates`, `/api/templates/:id` | Save returns `warnings` for tokens nothing will fill |
+| `GET` | `/api/newsletter/period` | What a cadence + anchor resolves to, in server-local time |
+| `POST` | `/api/newsletter/preview` | Renders an issue without sending it |
+| `POST` | `/api/newsletter/send` | Publishes. `mode: "update"` edits the existing post in place |
+| `GET` | `/api/issues` | Publish history with per-section counts |
 | `GET` | `/api/jobs`, `/api/audit` | Why the last issue did or did not go out |
 
 ## Roadmap
@@ -207,22 +212,21 @@ Everything except the four rows marked *public* requires a session cookie.
       allow-listed API, and a first-run wizard covering admin → Jellyfin → optional services →
       Discord.
 - [ ] **2 — Library browser polish.** Episode→season rollup in the UI, collection membership.
-- [ ] **3 — Template engine + preview + manual send.** `{{token}}` interpolation against a typed
-      context, live Discord-accurate preview, first real webhook newsletter.
-- [ ] **4 — Issue lifecycle + scheduling.** `draft → scheduled → published`, idempotent publish,
-      edit-in-place as the period progresses, and **selectable cadence** — see the note below.
+- [x] **3 — Template engine + preview + manual send.** `{{token}}` interpolation against a typed
+      context, live Discord-accurate preview, weekly or monthly cadence, and a manual send that is
+      idempotent per target+period.
+- [ ] **4 — Scheduling.** A cron per Discord target, `scheduled` state, and an automatic
+      edit-in-place as the period progresses. The publish path underneath it is done.
 - [ ] **5 — Retention rules + curation queue.** Jellystat-driven candidates, approval with grace
       period or explicit date, gated execution via \*arr.
 - [ ] **6 — Upcoming.** Sonarr/Radarr calendars joined to Jellyseerr requests.
 
 ## Known gaps
 
-- **Cadence is monthly-only in the code today.** Weekly is the design intent, but `IssueInput.period`
-  is currently a `YYYY-MM` string and `SECTION_META` hardcodes the labels "New this month" /
-  "Leaving this month" / "Coming next month". Generalising means a period type (`weekly` | `monthly`)
-  with a start/end pair, period-relative labels, and a schedule per Discord target. That work belongs
-  in milestone 4 and should land before the first real issue is published, so no issue is written
-  under the old shape.
+- **Cadence is chosen per send, not per channel.** Weekly and monthly both work, but the cadence is
+  picked in the UI each time rather than stored against a Discord target. A schedule per target is
+  milestone 4; nothing about the stored shape has to change for it, since issues already carry their
+  cadence and resolved window.
 - **Jellystat response *shapes* are still unverified**, though the paths no longer are. `PATHS` in
   `connectors/jellystat.ts` was read off a live Jellystat **1.1.11** Swagger document, so the routes,
   the `x-api-token` header and the (lower-case) body parameter names are confirmed. What the document
