@@ -1,16 +1,9 @@
 import { z } from 'zod'
 import { DiscordEmbed } from './discord.js'
+import { Cadence } from './cadence.js'
 
 export const SectionKind = z.enum(['new', 'leaving', 'upcoming'])
 export type SectionKind = z.infer<typeof SectionKind>
-
-/**
- * How much time one issue covers. Everything period-shaped hangs off this:
- * the item window, the `{{sectionLabel}}` wording, and the issue key that makes
- * publishing idempotent. A busy server wants weekly, a quiet one monthly.
- */
-export const Cadence = z.enum(['weekly', 'monthly'])
-export type Cadence = z.infer<typeof Cadence>
 
 export const SECTION_META: Record<SectionKind, { label: string; defaultEmoji: string; defaultColor: number }> = {
   new: { label: 'New', defaultEmoji: '🆕', defaultColor: 0x2ecc71 },

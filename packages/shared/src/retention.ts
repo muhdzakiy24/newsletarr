@@ -50,6 +50,30 @@ export const RetentionFilter = z.object({
 })
 export type RetentionFilter = z.infer<typeof RetentionFilter>
 
+/**
+ * "Never touch this library", as the filter a `protect` rule needs.
+ *
+ * A hand-built protect rule looks right and silently is not: `matchesFilter`
+ * applies all of the above to protect rules too, so the schema defaults would
+ * shield only items older than 180 days and unplayed for 90 — and a non-empty
+ * `excludeCollections` makes `scanForCandidates` skip the rule entirely, which
+ * removes the shield while the suggest rules keep running. Every narrowing
+ * field is therefore cleared here on purpose.
+ */
+export const protectLibraryFilter = (libraryId: string): RetentionFilter =>
+  RetentionFilter.parse({
+    kinds: [...MediaKind.options],
+    libraryIds: [libraryId],
+    addedBeforeDays: null,
+    noPlaysInDays: null,
+    maxPlaysTotal: null,
+    excludeFavorites: false,
+    excludeCollections: [],
+    excludeGenres: [],
+    maxCommunityRating: null,
+    minSizeBytes: null,
+  })
+
 export const RetentionRuleInput = z.object({
   name: z.string().min(1).max(120),
   enabled: z.boolean().default(true),

@@ -20,9 +20,9 @@ import { getPoster, type PosterSource } from '../render/posterCache.js'
 import { renderTemplate, type TemplateContext } from '../render/template.js'
 import { publisher } from '../publish/webhookPublisher.js'
 import type { OutboundAttachment, OutboundMessage } from '../publish/publisher.js'
-import { formatDay, nextPeriod, resolvePeriod, type Period } from './period.js'
+import { formatDay, nextPeriod, resolvePeriod, scheduleReached, type Period } from './period.js'
 import { seasonLabel, seasonRangeLabel } from './seasons.js'
-import { audit } from './jobs.js'
+import { audit, recordJobRun } from './jobs.js'
 import { parseJson } from '../util.js'
 
 /**
@@ -665,4 +665,87 @@ export async function publishIssue(opts: PublishOptions): Promise<{
   })
 
   return { issueId, period: rendered.period, messageIds, updated: edited, warnings: rendered.warnings }
+}
+
+// ------------------------------------------------------- scheduled publishing
+
+export interface ScheduledRun {
+  /** `label period` per target, marked `(edited)` when an existing post was updated. */
+  published: string[]
+  /** Due targets that did nothing for a reason time may fix — an empty period, no webhook. */
+  skipped: string[]
+  failed: Array<{ target: string; error: string }>
+}
+
+const cadenceOf = (stored: string): Cadence => (stored === 'weekly' ? 'weekly' : 'monthly')
+
+/**
+ * The scheduled half of publishing: every enabled target whose moment inside the
+ * current period has arrived (`scheduleReached`) gets `publishIssue`.
+ *
+ * Always `mode: 'update'`, never `create`, because `publishIssue` is already
+ * create-or-update — with no issue row it inserts and posts, with one it edits the
+ * same message ids. So one call covers both the first send of the period and the
+ * daily refresh that keeps "New this month" current in the post people have
+ * already read, and the 409 stays where it belongs: stopping a human from
+ * double-clicking Send.
+ *
+ * Nothing here reimplements any part of publishing. In particular the
+ * `approved → announced` transition stays inside `publishIssue`'s final
+ * transaction — a scheduled issue announces deletions exactly like a manual one,
+ * which is the whole reason this goes through `publishIssue` at all.
+ *
+ * Two concurrent runs still lose at `issues.idempotency_key`: one INSERT wins.
+ *
+ * Returns null when nothing was due, so an hourly tick leaves no trail of empty
+ * job runs behind it.
+ */
+export async function publishScheduled(now: Date = new Date()): Promise<ScheduledRun | null> {
+  const due = db
+    .select()
+    .from(schema.discordTargets)
+    .where(and(eq(schema.discordTargets.enabled, true), eq(schema.discordTargets.scheduleEnabled, true)))
+    .all()
+    .filter((t) =>
+      scheduleReached({ cadence: cadenceOf(t.scheduleCadence), day: t.scheduleDay, hour: t.scheduleHour }, now),
+    )
+
+  if (due.length === 0) return null
+
+  return recordJobRun('newsletter:publish', async () => {
+    const run: ScheduledRun = { published: [], skipped: [], failed: [] }
+
+    for (const target of due) {
+      const cadence = cadenceOf(target.scheduleCadence)
+      const period = resolvePeriod(cadence, now.getTime())
+      const existing = db
+        .select()
+        .from(schema.issues)
+        .where(eq(schema.issues.idempotencyKey, `${target.id}:${period.key}`))
+        .get()
+
+      // Already out, and this target does not want it kept current: done for the period.
+      if (existing?.state === 'published' && !target.scheduleRefresh) continue
+
+      try {
+        const result = await publishIssue({
+          cadence,
+          anchor: now.getTime(),
+          sections: ['new', 'leaving', 'upcoming'],
+          targetId: target.id,
+          actor: 'scheduler',
+          mode: 'update',
+        })
+        run.published.push(`${target.label} ${result.period.key}${result.updated ? ' (edited)' : ''}`)
+      } catch (err) {
+        // A 400 is a state an hour or a day may fix — an empty period on day one,
+        // a target whose webhook was never stored. Not a red job run.
+        const message = (err as Error).message
+        if ((err as { statusCode?: number }).statusCode === 400) run.skipped.push(`${target.label}: ${message}`)
+        else run.failed.push({ target: target.label, error: message })
+      }
+    }
+
+    return run
+  })
 }

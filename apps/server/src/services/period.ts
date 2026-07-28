@@ -83,3 +83,36 @@ export function resolvePeriod(cadence: Cadence, anchor: number = Date.now()): Pe
 export function nextPeriod(period: Period): Period {
   return resolvePeriod(period.cadence, period.end)
 }
+
+/** A Discord target's stored schedule. `day` is an ISO day-of-week when weekly. */
+export interface Schedule {
+  cadence: Cadence
+  day: number
+  hour: number
+}
+
+/**
+ * Has this schedule's moment inside the period containing `now` already passed?
+ *
+ * `>=` on the day rather than `===` is the entire catch-up design: a server that
+ * was down at 09:00 on the 1st answers true at 09:00 on the 2nd, so the issue
+ * still goes out — late, logged, but out. It stops answering true once the period
+ * rolls over, so a fortnight of downtime cannot publish a stale issue for a month
+ * that has already ended. Croner does not backfill a missed fire and, because of
+ * this, does not need to.
+ *
+ * The same `true` is what the daily edit-in-place refresh rides on, which is why
+ * the check is by hour and not by "has it published yet".
+ *
+ * DST: on a spring-forward day the scheduled hour may not exist and the fire is
+ * missed, so the next day picks it up. On fall-back it fires twice and the second
+ * is an in-place edit of a post that just went out. Neither is worth a branch.
+ */
+export function scheduleReached(schedule: Schedule, now: Date = new Date()): boolean {
+  if (now.getHours() !== schedule.hour) return false
+  if (schedule.cadence !== 'weekly') return now.getDate() >= schedule.day
+  // Monday-based 1..7. A day-of-month value left over from a cadence switch is
+  // clamped rather than left to never match — publishing on Sunday is a better
+  // answer to a stale config than never publishing at all.
+  return ((now.getDay() + 6) % 7) + 1 >= Math.min(schedule.day, 7)
+}

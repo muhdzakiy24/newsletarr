@@ -1,28 +1,26 @@
 import { useEffect, useState } from 'react'
 import type { AuthState, SessionUser } from '@newsletarr/shared'
-import { ApiError, UNAUTHENTICATED_EVENT, api, useAsync } from './api.js'
-import { Banner, Button, Field, Input, Spinner, StatusDot } from './components/ui.js'
-import { ConnectionsPage } from './pages/Connections.js'
-import { ChannelsPage } from './pages/Channels.js'
+import { UNAUTHENTICATED_EVENT, api, useAsync } from './api.js'
+import { Banner, Button, Spinner, StatusDot } from './components/ui.js'
 import { LibraryPage } from './pages/Library.js'
 import { CollagePage } from './pages/Collage.js'
 import { NewsletterPage } from './pages/Newsletter.js'
 import { RetentionPage } from './pages/Retention.js'
+import { SettingsPage } from './pages/Settings.js'
 import { LoginPage } from './pages/Login.js'
 import { SetupPage } from './pages/Setup.js'
 
 const TABS = [
-  { id: 'connections', label: 'Connections' },
-  { id: 'channels', label: 'Channels' },
   { id: 'library', label: 'Library' },
   { id: 'collage', label: 'Collage' },
   { id: 'newsletter', label: 'Newsletters' },
   { id: 'retention', label: 'Leaving queue' },
+  { id: 'settings', label: 'Settings' },
 ] as const
 
 type TabId = (typeof TABS)[number]['id']
 
-/** Still to come: Upcoming (milestone 6). */
+/** Nothing pending: every roadmap tab now has a page behind it. */
 const PLANNED: string[] = []
 
 /**
@@ -73,33 +71,10 @@ export function App() {
   return <Dashboard user={state.user} onSignedOut={setOverride} />
 }
 
-function AccountMenu({ user, onSignedOut }: { user: SessionUser; onSignedOut: (state: AuthState) => void }) {
-  const [open, setOpen] = useState(false)
-  const [current, setCurrent] = useState('')
-  const [next, setNext] = useState('')
-  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const changePassword = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setMessage(null)
-    try {
-      const res = await api.changePassword(current, next)
-      setCurrent('')
-      setNext('')
-      setMessage({
-        kind: 'ok',
-        text: res.sessionsRevoked
-          ? `Password changed. ${res.sessionsRevoked} other session(s) signed out.`
-          : 'Password changed.',
-      })
-    } catch (err) {
-      setMessage({ kind: 'error', text: err instanceof ApiError ? err.message : 'Could not reach the server.' })
-    } finally {
-      setBusy(false)
-    }
-  }
+function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (state: AuthState) => void }) {
+  const [tab, setTab] = useState<TabId>('library')
+  const [selection, setSelection] = useState<string[]>([])
+  const health = useAsync(() => api.health(), [])
 
   const signOut = async () => {
     try {
@@ -109,64 +84,6 @@ function AccountMenu({ user, onSignedOut }: { user: SessionUser; onSignedOut: (s
       onSignedOut({ configured: true, authenticated: false, setupComplete: true, user: null })
     }
   }
-
-  return (
-    <div className="relative">
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => setOpen((v) => !v)}
-          className="rounded-lg border border-[var(--color-line)] px-2 py-1 text-xs hover:bg-[var(--color-surface-2)]"
-        >
-          {user.username}
-        </button>
-        <Button variant="ghost" onClick={signOut}>
-          Sign out
-        </Button>
-      </div>
-
-      {open ? (
-        <form
-          onSubmit={changePassword}
-          className="absolute right-0 z-10 mt-2 w-72 space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface-1)] p-4 shadow-xl"
-        >
-          <p className="text-xs font-semibold tracking-wide text-[var(--color-ink-dim)] uppercase">
-            Change password
-          </p>
-          {message ? <Banner kind={message.kind}>{message.text}</Banner> : null}
-          <Field label="Current password">
-            <Input
-              type="password"
-              value={current}
-              onChange={(e) => setCurrent(e.target.value)}
-              autoComplete="current-password"
-            />
-          </Field>
-          <Field label="New password">
-            <Input
-              type="password"
-              value={next}
-              onChange={(e) => setNext(e.target.value)}
-              autoComplete="new-password"
-            />
-          </Field>
-          <div className="flex items-center gap-2">
-            <Button type="submit" variant="primary" disabled={busy || !current || !next}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              Close
-            </Button>
-          </div>
-        </form>
-      ) : null}
-    </div>
-  )
-}
-
-function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (state: AuthState) => void }) {
-  const [tab, setTab] = useState<TabId>('connections')
-  const [selection, setSelection] = useState<string[]>([])
-  const health = useAsync(() => api.health(), [])
 
   const toggle = (id: string) =>
     setSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
@@ -200,7 +117,12 @@ function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (sta
               ) : null}
             </div>
           ) : null}
-          <AccountMenu user={user} onSignedOut={onSignedOut} />
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-[var(--color-ink-dim)]">{user.username}</span>
+            <Button variant="ghost" onClick={signOut}>
+              Sign out
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -240,14 +162,13 @@ function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (sta
         ))}
       </nav>
 
-      {tab === 'connections' ? <ConnectionsPage /> : null}
-      {tab === 'channels' ? <ChannelsPage /> : null}
       {tab === 'library' ? (
         <LibraryPage selection={selection} onToggle={toggle} onToggleMany={setMany} />
       ) : null}
       {tab === 'collage' ? <CollagePage selection={selection} onClear={() => setSelection([])} /> : null}
       {tab === 'newsletter' ? <NewsletterPage /> : null}
       {tab === 'retention' ? <RetentionPage /> : null}
+      {tab === 'settings' ? <SettingsPage /> : null}
     </div>
   )
 }

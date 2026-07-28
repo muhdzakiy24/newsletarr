@@ -152,7 +152,13 @@ means "someone else got it, or the gate does not hold"; either way the caller mu
 - `syncPlayStats` writes an explicit zero row for every item — that is what lets "we know it has no
   plays" be distinguishable from "we have never looked".
 - Rules carrying `excludeCollections` refuse to run: collection membership is not synced yet, and
-  silently ignoring a shield would delete exactly what it was meant to protect.
+  silently ignoring a shield would delete exactly what it was meant to protect. The rule editor
+  therefore renders that field read-only with a Clear button, and the seed no longer sets it — a
+  starter rule whose enable switch does nothing is the worst possible first interaction.
+- **"Protect this library" goes through `protectLibraryFilter` (`shared/retention.ts`), not a
+  hand-built rule.** A protect rule is evaluated by the same `matchesFilter` as a suggest rule, so the
+  schema defaults would shield only items older than 180 days and unplayed for 90 — a shield with
+  holes in exactly the shape of the thing it is protecting against. `retention.test.ts` pins it.
 
 `npm test` runs against `DATA_DIR=./.test-data`, never the real database. `executor.db.test.ts`
 exercises the claim statement against real SQL; `retention.test.ts` pins the pure gate logic.
@@ -173,8 +179,26 @@ collapsing, so this service knows nothing about periods. Traps:
   pending/approved requests credit a requester. Jellyseerr being down costs `{{requestedBy}}`, not
   the section.
 
+**Scheduling (`publishScheduled` in `services/issue.ts`, `scheduleReached` in `services/period.ts`).**
+The schedule is five columns on `discord_targets`, not a queue of future issues. Traps:
+
+- **`scheduleReached` uses `>=` on the day, not `===`.** That is the catch-up: a fire missed to
+  downtime happens at the same hour the next day, and stops once the period rolls over so a stale
+  issue can never publish for a month that ended. The same `true` drives the daily edit-in-place
+  refresh, which is why `publishScheduled` always asks for **`mode: 'update'`** — `publishIssue` is
+  already create-or-update, so one call covers the first send and every refresh after it.
+- **`issues.scheduled_for` and the `scheduled` state stay unwritten on purpose.** Inserting a row in
+  advance would consume `targetId:periodKey` *before* the publish, and the entire double-fire guard is
+  that the INSERT races. The columns stay because dropping one in SQLite is a table rebuild.
+- **One hourly cron (`5 * * * *`) reading targets fresh**, not a `Cron` per target: targets are created
+  and edited at runtime, so per-target crons would need registration, re-registration and disposal.
+- A `statusCode === 400` from `publishIssue` is `skipped`, not `failed` — an empty period on day one or
+  a target with no webhook is a state that time may fix, and a red job run would cry wolf nightly.
+- **Changing a target's cadence mid-period orphans the current post.** The period key it was published
+  under no longer exists, so it stays up, unedited, forever.
+
 ## Not yet built
 
-Milestone 4 in the README: scheduling. Cadence is still chosen per send rather than stored against a
-Discord target, `issues.scheduled_for` and the `scheduled` state exist but nothing writes them, and
-the scheduler has no publish cron — `publishIssue()` is what it should call.
+Milestone 2 in the README: library browser polish. Collection membership is the load-bearing half —
+until Jellyfin collections are synced, any retention rule carrying `excludeCollections` refuses to run
+(which is why the seeded starter rule no longer ships that filter).

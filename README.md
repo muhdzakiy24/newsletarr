@@ -23,10 +23,10 @@ Named to sit alongside Radarr, Sonarr and the rest of the \*arr shelf. It talks 
 > Read the rest of this file with that in mind. It is unusually well-documented for a project whose
 > author has not yet read all of it.
 
-Status: **milestones 3, 5 and 6 complete** (see [Roadmap](#roadmap)). Connections, library sync, the
-collage renderer, Discord delivery, single-admin auth, newsletter assembly with a live preview and a
-manual send, the retention queue with gated deletion, and the Upcoming feed all work. Scheduling per
-channel (milestone 4) is next.
+Status: **milestones 3, 4, 5 and 6 complete** (see [Roadmap](#roadmap)). Connections, library sync,
+the collage renderer, Discord delivery, single-admin auth, newsletter assembly with a live preview and
+a manual send, a schedule per channel, the retention queue with gated deletion, and the Upcoming feed
+all work. Library browser polish (milestone 2) is what is left.
 
 ---
 
@@ -130,8 +130,10 @@ docker compose up -d
 Then open <http://localhost:3901>.
 
 On a fresh database you land in the **setup wizard**: create the admin account, connect Jellyfin,
-optionally add the other services and a first Discord webhook, done. After that the app opens on the
-tabs, left to right: **Connections** → **Channels** → **Library** → **Collage**.
+optionally add the other services and a first Discord webhook, done. After that the top tabs are the
+things you *do* — **Library** → **Collage** → **Newsletters** → **Leaving queue** — and everything you
+set up once lives under **Settings**: connections, channels, templates, the publishing schedule and
+your password.
 
 `TZ` matters: every period boundary is evaluated in local time, and the cron schedules honour it too.
 
@@ -238,6 +240,7 @@ Everything except the four rows marked *public* requires a session cookie.
 | `GET` | `/api/newsletter/period` | What a cadence + anchor resolves to, in server-local time |
 | `POST` | `/api/newsletter/preview` | Renders an issue without sending it |
 | `POST` | `/api/newsletter/send` | Publishes. `mode: "update"` edits the existing post in place |
+| `GET/PATCH` | `/api/discord/targets`, `/api/discord/targets/:id` | Channels, and the schedule they publish on |
 | `GET` | `/api/issues` | Publish history with per-section counts |
 | `GET` | `/api/jobs`, `/api/audit` | Why the last issue did or did not go out |
 | `GET/POST/PUT/DELETE` | `/api/retention/rules` | Retention rules; `protect` rules shield items from `suggest` rules |
@@ -263,8 +266,9 @@ Everything except the four rows marked *public* requires a session cookie.
 - [x] **3 — Template engine + preview + manual send.** `{{token}}` interpolation against a typed
       context, live Discord-accurate preview, weekly or monthly cadence, and a manual send that is
       idempotent per target+period.
-- [ ] **4 — Scheduling.** A cron per Discord target, `scheduled` state, and an automatic
-      edit-in-place as the period progresses. The publish path underneath it is done.
+- [x] **4 — Scheduling.** A schedule per Discord target — cadence, day and hour — published by one
+      hourly tick, then edited in place daily as the period fills up. A fire missed to downtime
+      catches up at the same hour the next day and expires when the period does.
 - [x] **5 — Retention rules + curation queue.** Jellystat-driven candidates, approval with grace
       period or explicit date, gated execution via \*arr.
 - [x] **6 — Upcoming.** Sonarr/Radarr calendars joined to Jellyseerr requests on tmdbId/tvdbId,
@@ -272,10 +276,10 @@ Everything except the four rows marked *public* requires a session cookie.
 
 ## Known gaps
 
-- **Cadence is chosen per send, not per channel.** Weekly and monthly both work, but the cadence is
-  picked in the UI each time rather than stored against a Discord target. A schedule per target is
-  milestone 4; nothing about the stored shape has to change for it, since issues already carry their
-  cadence and resolved window.
+- **A schedule is one hour, one day, one timezone.** Minute-level times, several sends per period and
+  per-target timezones are all absent; period boundaries follow the install's `TZ`. Changing a
+  target's cadence mid-period leaves the already-published post up and unedited, because the period
+  key it was published under no longer exists.
 - **Jellystat response *shapes* are still unverified**, though the paths no longer are. `PATHS` in
   `connectors/jellystat.ts` was read off a live Jellystat **1.1.11** Swagger document, so the routes,
   the `x-api-token` header and the (lower-case) body parameter names are confirmed. What the document

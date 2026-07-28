@@ -70,7 +70,11 @@ export function seedDefaults(log: (msg: string) => void = console.log): void {
           noPlaysInDays: 90,
           maxPlaysTotal: null,
           excludeFavorites: true,
-          excludeCollections: ['Keep Forever'],
+          // Empty, not ['Keep Forever']: collection membership is not synced yet, so
+          // `scanForCandidates` skips any rule carrying this filter. Seeding it means
+          // enabling the starter rule does nothing at all — the worst possible first
+          // interaction. Add the shield back when milestone 2 syncs collections.
+          excludeCollections: [],
           excludeGenres: [],
           maxCommunityRating: null,
           minSizeBytes: null,

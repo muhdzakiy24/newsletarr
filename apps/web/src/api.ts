@@ -4,6 +4,7 @@ import type {
   Cadence,
   ConnectionKind,
   ConnectionPublic,
+  DiscordTargetInput,
   DiscordTargetPublic,
   ExecutionPlanEntry,
   HealthReport,
@@ -106,6 +107,9 @@ export const api = {
   targets: () => call<DiscordTargetPublic[]>('/api/discord/targets'),
   createTarget: (body: unknown) =>
     call<DiscordTargetPublic>('/api/discord/targets', { method: 'POST', body: JSON.stringify(body) }),
+  /** Any subset of DiscordTargetInput — this is how the schedule is saved. */
+  updateTarget: (id: string, body: Partial<DiscordTargetInput>) =>
+    call<DiscordTargetPublic>(`/api/discord/targets/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   testTarget: (id: string) => call<ProbeResult>(`/api/discord/targets/${id}/test`, { method: 'POST' }),
   helloTarget: (id: string) => call<{ messageId: string }>(`/api/discord/targets/${id}/hello`, { method: 'POST' }),
   deleteTarget: (id: string) => call<void>(`/api/discord/targets/${id}`, { method: 'DELETE' }),
@@ -120,6 +124,14 @@ export const api = {
       '/api/library/sync/status',
     ),
   sync: () => call<SyncSummary>('/api/library/sync', { method: 'POST' }),
+  /**
+   * Library buckets, derived from cached items — so an empty library never appears,
+   * `libraryId` can be null, and nothing here says whether a library is film or TV.
+   */
+  libraries: () =>
+    call<Array<{ libraryId: string | null; libraryName: string | null; count: number }>>(
+      '/api/library/libraries',
+    ),
 
   renderCollage: (body: {
     itemIds: string[]
@@ -166,6 +178,9 @@ export const api = {
   retentionRules: () => call<RetentionRule[]>('/api/retention/rules'),
   saveRetentionRule: (id: string, body: RetentionRuleInput) =>
     call<RetentionRule>(`/api/retention/rules/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  createRetentionRule: (body: RetentionRuleInput) =>
+    call<RetentionRule>('/api/retention/rules', { method: 'POST', body: JSON.stringify(body) }),
+  deleteRetentionRule: (id: string) => call<void>(`/api/retention/rules/${id}`, { method: 'DELETE' }),
   syncPlayStats: () =>
     call<{ items: number; withPlays: number; durationMs: number; warnings: string[] }>(
       '/api/retention/sync-stats',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { RetentionFilter } from '@newsletarr/shared'
+import { RetentionFilter, protectLibraryFilter } from '@newsletarr/shared'
 import { matchesFilter, type ItemForRules } from './retention.js'
 import { planRemoval, routeFor, type DeleteCapabilities } from './executor.js'
 
@@ -150,4 +150,35 @@ test('kind, library and play-count ceilings are respected', () => {
 
   // A freshly added item is never a candidate, however unwatched it is.
   assert.equal(matchesFilter(item({ dateCreated: NOW - 10 * DAY }), filter(), NOW), false)
+})
+
+/**
+ * The "never touch this library" preset. A protect rule is evaluated by the same
+ * `matchesFilter` as a suggest rule, so every narrowing default has to be cleared
+ * or the shield quietly covers only part of the library — and a non-empty
+ * `excludeCollections` would make `scanForCandidates` skip the rule outright,
+ * removing the shield while the suggest rules keep running.
+ */
+test('protectLibraryFilter shields everything in one library', () => {
+  const shield = protectLibraryFilter('kids')
+  assert.deepEqual(shield.excludeCollections, [], 'a collections filter would make the scan skip the rule')
+
+  const whatever: Array<Partial<ItemForRules>> = [
+    {},
+    { dateCreated: NOW - DAY },
+    { isFavorite: true },
+    { lastPlayedAt: NOW },
+    { kind: 'series' },
+    { kind: 'season' },
+    { communityRating: null },
+    { sizeBytes: null },
+    { playsTotal: 99 },
+    { genres: ['Action'] },
+  ]
+  for (const over of whatever) {
+    assert.equal(matchesFilter(item({ libraryId: 'kids', ...over }), shield, NOW), true, JSON.stringify(over))
+  }
+
+  // ...and nothing outside that library.
+  assert.equal(matchesFilter(item({ libraryId: 'other' }), shield, NOW), false)
 })

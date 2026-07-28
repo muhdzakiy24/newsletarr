@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { Cadence } from './cadence.js'
 
 export const DiscordEmbedImage = z.object({
   /** Either an https URL, or `attachment://<filename>` for a multipart upload. */
@@ -42,6 +43,24 @@ export const DiscordTargetInput = z.object({
   username: z.string().max(80).nullish(),
   avatarUrl: z.string().max(500).nullish(),
   enabled: z.boolean().default(true),
+
+  /**
+   * The publishing schedule, flat rather than nested: `PATCH` validates with
+   * `DiscordTargetInput.partial()`, and a nested object under `.partial()` would
+   * force the client to resend every sub-field to change one of them.
+   */
+  scheduleEnabled: z.boolean().default(false),
+  scheduleCadence: Cadence.default('monthly'),
+  /**
+   * ISO day-of-week (1 = Monday) under a weekly cadence, day-of-month under a
+   * monthly one — the cadence decides which, so one field carries both. Capped at
+   * 28 because "the 31st" has no correct answer in February.
+   */
+  scheduleDay: z.number().int().min(1).max(28).default(1),
+  /** Local hour. Below 5 publishes before the 04:00 library sync has run. */
+  scheduleHour: z.number().int().min(0).max(23).default(9),
+  /** Keep editing the published post in place as the period fills up. */
+  scheduleRefresh: z.boolean().default(true),
 })
 export type DiscordTargetInput = z.infer<typeof DiscordTargetInput>
 
@@ -57,6 +76,11 @@ export const DiscordTargetPublic = z.object({
   username: z.string().nullable(),
   avatarUrl: z.string().nullable(),
   enabled: z.boolean(),
+  scheduleEnabled: z.boolean(),
+  scheduleCadence: Cadence,
+  scheduleDay: z.number().int(),
+  scheduleHour: z.number().int(),
+  scheduleRefresh: z.boolean(),
   lastCheckAt: z.number().nullable(),
   lastCheckOk: z.boolean().nullable(),
   lastCheckError: z.string().nullable(),
