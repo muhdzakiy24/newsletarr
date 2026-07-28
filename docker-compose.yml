@@ -1,7 +1,10 @@
 services:
   newsletarr:
-    build: .
-    image: newsletarr:0.1.0
+    # Public multi-arch image (amd64/arm64), so a pull needs no credentials:
+    # `stable` from main, `dev` from staging, or pin `1.2.3` / `sha-<short>`.
+    # There is deliberately no `build:` here — use docker-compose-dev.yml to
+    # build from source, so a local build cannot masquerade as a published tag.
+    image: ghcr.io/muhdzakiy24/newsletarr:${TAG:-stable}
     container_name: newsletarr
     restart: unless-stopped
     ports:
@@ -18,11 +21,19 @@ services:
       DATA_DIR: /data
       PORT: '3901'
     volumes:
-      - ./data:/data
+      # A named volume, not `./data`: the process runs as uid 1000, and Docker
+      # creates a *missing* bind-mount source as root — which the container then
+      # cannot write, so it would restart-loop on EACCES before first boot. A
+      # named volume inherits /data's ownership from the image instead.
+      # For a host path, create it yourself first: mkdir data && sudo chown 1000:1000 data
+      - newsletarr-data:/data
     # Uncomment if Jellyfin/*arr live on a user-defined bridge network and you
     # want to reach them by container name instead of host IP.
     # networks:
     #   - media
+
+volumes:
+  newsletarr-data:
 # networks:
 #   media:
 #     external: true

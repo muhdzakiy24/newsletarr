@@ -1,0 +1,19 @@
+# Host node_modules must never reach the image: they carry native binaries built
+# against the host's Node ABI, and `COPY apps/web apps/web` lands *after*
+# `npm install`, so a stale copy would win.
+node_modules
+**/node_modules
+
+# Build output is produced inside the image.
+dist
+**/dist
+
+# Secrets and live data.
+.env
+.env.*
+!.env.example
+data
+.test-data
+
+.git
+.claude

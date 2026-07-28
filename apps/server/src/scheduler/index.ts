@@ -8,6 +8,7 @@ import { pruneExpiredSessions } from '../auth/sessions.js'
 import { syncPlayStats } from '../services/playstats.js'
 import { scanForCandidates } from '../services/retention.js'
 import { executeDueRemovals } from '../services/executor.js'
+import { syncUpcoming } from '../services/upcoming.js'
 import { connectors } from '../connectors/registry.js'
 
 /**
@@ -84,6 +85,18 @@ export function startScheduler(log: FastifyBaseLogger): Cron[] {
         if (summary.executed > 0 || summary.failed > 0) log.info({ summary }, 'removals executed')
       } catch (err) {
         log.error({ err }, 'removal execution failed')
+      }
+    }),
+
+    // Upcoming depends on nothing local, so it sits clear of the 04:00–05:00 block.
+    new Cron('30 5 * * *', opts, async () => {
+      if (!connectors.get('radarr') && !connectors.get('sonarr')) return
+      try {
+        const summary = await syncUpcoming()
+        log.info({ summary }, 'upcoming calendars synced')
+        for (const warning of summary.warnings) log.warn({ warning }, 'upcoming sync warning')
+      } catch (err) {
+        log.error({ err }, 'upcoming calendar sync failed')
       }
     }),
   ]
