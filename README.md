@@ -96,12 +96,13 @@ Changing `APP_SECRET` does not invalidate passwords or sessions, only stored con
 
 ## Requirements
 
-- Node 22+ (developed on 24, currently running on 25) or Docker
+- Docker, for the quick start below — or Node 22+ (developed on 24, currently running on 25) to run
+  from source
 - A Jellyfin server and an API key — the only required connection
 
-`better-sqlite3` and `sharp` are native addons, so **after any Node major upgrade** run
-`npm rebuild better-sqlite3 sharp` — otherwise the server exits at boot with `ERR_DLOPEN_FAILED` and
-a `NODE_MODULE_VERSION` mismatch. Docker sidesteps this entirely.
+Running from source, `better-sqlite3` and `sharp` are native addons, so **after any Node major
+upgrade** run `npm rebuild better-sqlite3 sharp` — otherwise the server exits at boot with
+`ERR_DLOPEN_FAILED` and a `NODE_MODULE_VERSION` mismatch. The image sidesteps this entirely.
 
 Optional, each adding exactly one capability:
 
@@ -114,14 +115,74 @@ Optional, each adding exactly one capability:
 
 ## Quick start
 
+No clone, no toolchain, no registry login — the image is public:
+
 ```bash
-cp .env.example .env
+curl -O https://raw.githubusercontent.com/muhdzakiy24/newsletarr/main/docker-compose.yml
+
 # APP_SECRET is required — it encrypts every stored credential
+echo "APP_SECRET=$(openssl rand -base64 48)" > .env
+echo "TZ=Asia/Jakarta" >> .env
+
+docker compose up -d
+```
+
+Then open <http://localhost:3901>.
+
+On a fresh database you land in the **setup wizard**: create the admin account, connect Jellyfin,
+optionally add the other services and a first Discord webhook, done. After that the app opens on the
+tabs, left to right: **Connections** → **Channels** → **Library** → **Collage**.
+
+`TZ` matters: every period boundary is evaluated in local time, and the cron schedules honour it too.
+
+SQLite, the poster cache and rendered collages live in the `newsletarr-data` volume — back it up with
+`docker run --rm -v newsletarr-data:/d -v "$PWD":/out alpine tar czf /out/newsletarr.tgz -C /d .`
+
+If you would rather keep the data in a directory you can see, create it **before** the first
+`up` — the container runs as uid 1000, and Docker creates a missing bind-mount source as root, which
+the container then cannot write:
+
+```bash
+mkdir data && sudo chown 1000:1000 data     # then swap the volume line for ./data:/data
+```
+
+### Image tags
+
+| Tag | Built from | Use it when |
+| --- | --- | --- |
+| `stable` | `main` | Default. What compose pulls unless you say otherwise. |
+| `dev` | `staging` | You want the next milestone early. Set `TAG=dev` in `.env`. |
+| `1.2.3`, `1.2`, `latest` | a `v*` git tag | You want to pin a release. |
+| `sha-<short>` | every push | You want to pin one exact commit. |
+
+All tags are `linux/amd64` + `linux/arm64`, published by CI only after `typecheck` and the test suite
+pass. Upgrading is `docker compose pull && docker compose up -d`; migrations run on boot.
+
+## Development
+
+```bash
+git clone https://github.com/muhdzakiy24/newsletarr && cd newsletarr
+cp .env.example .env
 echo "APP_SECRET=$(openssl rand -base64 48)" >> .env
 
 npm install
 npm run dev
 ```
+
+`npm run dev` starts the API on **:3901** and the Vite dev server on **:5173** (which proxies `/api`,
+so the app talks to a same-origin `/api` in both dev and production). Open <http://localhost:5173>.
+
+If `npm install` reports blocked install scripts, `better-sqlite3` and `sharp` need their native
+binaries: `npm approve-scripts better-sqlite3 && npm approve-scripts sharp && npm install`.
+
+To run the working tree as a container instead of the published image:
+
+```bash
+docker compose -f docker-compose-dev.yml up -d --build
+```
+
+That builds `newsletarr:local` rather than retagging a GHCR name, so a local build can never be
+mistaken for a published one.
 
 `.env` is read automatically. The server locates it by walking up from its working directory, because
 npm runs a workspace script with that workspace as the cwd while `.env` lives at the repo root — so
@@ -131,36 +192,6 @@ Node's own `process.loadEnvFile`, so there is no `dotenv` dependency.
 
 A relative `DATA_DIR` is resolved against the directory holding `.env`, not the cwd — otherwise
 `npm run dev` and a launch from the repo root would quietly use two different databases.
-
-`npm run dev` starts the API on **:3901** and the Vite dev server on **:5173** (which proxies `/api`,
-so the app talks to a same-origin `/api` in both dev and production). Open
-<http://localhost:5173>.
-
-On a fresh database you land in the **setup wizard**: create the admin account, connect Jellyfin,
-optionally add the other services and a first Discord webhook, done. After that the app opens on the
-tabs, left to right: **Connections** → **Channels** → **Library** → **Collage**.
-
-If `npm install` reports blocked install scripts, `better-sqlite3` and `sharp` need their native
-binaries: `npm approve-scripts better-sqlite3 && npm approve-scripts sharp && npm install`.
-
-### Docker
-
-```bash
-echo "APP_SECRET=$(openssl rand -base64 48)" > .env
-echo "TZ=Asia/Jakarta" >> .env
-docker compose up -d          # pulls ghcr.io/muhdzakiy24/newsletarr:stable
-```
-
-Add `--build` to build the image locally instead of pulling. Published tags: `stable` (built from
-`main`), `dev` (from `staging`), `1.2.3`/`1.2`/`latest` (from a `v*` git tag), and `sha-<short>` for
-pinning an exact commit. All are amd64 + arm64. Set `TAG=dev` in `.env` to follow staging.
-
-Then open <http://localhost:3901>. SQLite, the poster cache and rendered collages live in `./data`.
-
-The container runs as `node` (uid 1000), so `./data` has to be writable by uid 1000 — the default if
-you cloned the repo as your own user. `chown -R 1000:1000 data` if you created it as root.
-
-`TZ` matters: every period boundary is evaluated in local time, and the cron schedules honour it too.
 
 ## Layout
 

@@ -1,0 +1,34 @@
+services:
+  newsletarr:
+    # Builds the working tree instead of pulling. The image name is deliberately
+    # local: tagging a local build as ghcr.io/…:stable makes an untested build
+    # indistinguishable from the published one.
+    build: .
+    image: newsletarr:local
+    container_name: newsletarr-dev
+    restart: unless-stopped
+    ports:
+      - '3901:3901'
+    environment:
+      # Required — generate with: openssl rand -base64 48
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+      # Month boundaries are local-time, so this must match how you think about
+      # "this month".
+      TZ: ${TZ:-Asia/Jakarta}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Leave on until you have watched a newsletter cycle go out correctly.
+      DELETE_DRY_RUN: ${DELETE_DRY_RUN:-true}
+      DATA_DIR: /data
+      PORT: '3901'
+    volumes:
+      # A host path, so the database is inspectable while developing. Create it
+      # yourself if `npm run dev` has not already — Docker creates a missing
+      # bind-mount source as root, and the container runs as uid 1000.
+      - ./data:/data
+    # Uncomment if Jellyfin/*arr live on a user-defined bridge network and you
+    # want to reach them by container name instead of host IP.
+    # networks:
+    #   - media
+# networks:
+#   media:
+#     external: true
