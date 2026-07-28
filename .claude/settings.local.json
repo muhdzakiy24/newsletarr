@@ -17,7 +17,9 @@
       "Bash(echo \"=== full build exit: $? ===\")",
       "Bash(pkill -f \"dist/index\\\\.js$\")",
       "Bash(git checkout *)",
-      "WebFetch(domain:jellystat.skyguardian.party)"
+      "WebFetch(domain:jellystat.skyguardian.party)",
+      "Bash(gh run *)",
+      "Bash(gh api *)"
     ]
   }
 }
