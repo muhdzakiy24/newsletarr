@@ -23,10 +23,10 @@ Named to sit alongside Radarr, Sonarr and the rest of the \*arr shelf. It talks 
 > Read the rest of this file with that in mind. It is unusually well-documented for a project whose
 > author has not yet read all of it.
 
-Status: **milestones 3 and 5 complete** (see [Roadmap](#roadmap)). Connections, library sync, the
+Status: **milestones 3, 5 and 6 complete** (see [Roadmap](#roadmap)). Connections, library sync, the
 collage renderer, Discord delivery, single-admin auth, newsletter assembly with a live preview and a
-manual send, and the retention queue with gated deletion all work. Scheduling per channel
-(milestone 4) and Upcoming (milestone 6) are next.
+manual send, the retention queue with gated deletion, and the Upcoming feed all work. Scheduling per
+channel (milestone 4) is next.
 
 ---
 
@@ -153,6 +153,9 @@ docker compose up -d --build
 
 Then open <http://localhost:3901>. SQLite, the poster cache and rendered collages live in `./data`.
 
+The container runs as `node` (uid 1000), so `./data` has to be writable by uid 1000 — the default if
+you cloned the repo as your own user. `chown -R 1000:1000 data` if you created it as root.
+
 `TZ` matters: every period boundary is evaluated in local time, and the cron schedules honour it too.
 
 ## Layout
@@ -229,7 +232,8 @@ Everything except the four rows marked *public* requires a session cookie.
       edit-in-place as the period progresses. The publish path underneath it is done.
 - [x] **5 — Retention rules + curation queue.** Jellystat-driven candidates, approval with grace
       period or explicit date, gated execution via \*arr.
-- [ ] **6 — Upcoming.** Sonarr/Radarr calendars joined to Jellyseerr requests.
+- [x] **6 — Upcoming.** Sonarr/Radarr calendars joined to Jellyseerr requests on tmdbId/tvdbId,
+      refreshed daily at 05:30 or on demand via `POST /api/newsletter/upcoming/sync`.
 
 ## Known gaps
 

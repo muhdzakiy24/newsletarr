@@ -19,6 +19,13 @@ Native modules (`better-sqlite3`, `sharp`) need install scripts approved:
 After **any Node major upgrade**, both need rebuilding or the server dies at boot with
 `ERR_DLOPEN_FAILED` / `NODE_MODULE_VERSION` mismatch: `npm rebuild better-sqlite3 sharp`.
 
+Same trap in Docker, where it surfaces as a *build* failure: the image has no Python or compiler on
+purpose, so `better-sqlite3` must have a **prebuild for the image's Node major** or `npm install`
+falls through to `node-gyp` and the build dies. `better-sqlite3@11` has no Node 24 prebuild, which is
+why the pin is `^12.11.1`; bumping the `node:` tag means checking the prebuild list first. Version
+numbers in the root `allowScripts` map are exact — bumping either native dep without updating its
+entry means npm silently skips the install script and the addon never gets a binary.
+
 Running the server needs `APP_SECRET`, which normally comes from `.env` at the repo root. `env.ts`
 loads it via Node's `process.loadEnvFile` (no `dotenv`) and finds it by **walking up from the cwd** —
 necessary because npm runs a workspace script with `apps/server` as the cwd. Real environment
@@ -143,11 +150,24 @@ means "someone else got it, or the gate does not hold"; either way the caller mu
 `npm test` runs against `DATA_DIR=./.test-data`, never the real database. `executor.db.test.ts`
 exercises the claim statement against real SQL; `retention.test.ts` pins the pure gate logic.
 
+**Upcoming (`services/upcoming.ts`).** *arr calendars → `upcoming_items`, upserted on
+`UNIQUE(source, source_id)`; `collectUpcoming()` in `issue.ts` reads it and does the season
+collapsing, so this service knows nothing about periods. Traps:
+
+- **Only sources that answered get pruned.** Stale rows are deleted by `refreshed_at < now` scoped to
+  the sources that returned a calendar — pruning unconditionally would let a Sonarr outage empty
+  every TV row and render "nothing coming" as if that were true.
+- **A movie carries up to three dates and the calendar returns it if any of them is in the window.**
+  `movieRelease()` takes the first at or after `from`, so a film in cinemas since spring announces on
+  its digital date. Falling back to the *latest* known date, not the earliest, keeps a long-released
+  film out of the next period.
+- **`hasFile` rows are skipped** on both sides — already downloaded belongs in **New**, not Coming.
+- The Jellyseerr join is on `tmdbId`/`tvdbId` (the only ids both sides carry) and only
+  pending/approved requests credit a requester. Jellyseerr being down costs `{{requestedBy}}`, not
+  the section.
+
 ## Not yet built
 
-Milestones 4 and 6 in the README: scheduling and Upcoming. The scheduler has a commented hook point
-for the periodic publish — `publishIssue()` is what it should call.
-
-`upcoming_items` is still unpopulated, so the Upcoming section renders empty and `hideWhenEmpty`
-drops it. Milestone 6 fills the table; the newsletter side needs no change. `removals` is now
-populated by `services/retention.ts`.
+Milestone 4 in the README: scheduling. Cadence is still chosen per send rather than stored against a
+Discord target, `issues.scheduled_for` and the `scheduled` state exist but nothing writes them, and
+the scheduler has no publish cron — `publishIssue()` is what it should call.

@@ -40,6 +40,11 @@ COPY --from=build /app/apps/server/package.json ./apps/server/package.json
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 
 ENV DATA_DIR=/data
+# Owned by `node` (uid 1000) *before* VOLUME: a fresh volume inherits the image
+# directory's ownership, and without this the unprivileged process cannot create
+# the database. A bind mount still takes the host directory's owner, so
+# `./data` on the host must belong to uid 1000.
+RUN mkdir -p /data && chown node:node /data
 VOLUME ["/data"]
 EXPOSE 3901
 
