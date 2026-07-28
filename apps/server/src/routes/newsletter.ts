@@ -12,6 +12,7 @@ import { db, schema } from '../db/index.js'
 import { unknownTokens } from '../render/template.js'
 import { publishIssue, renderIssue, toPreview } from '../services/issue.js'
 import { resolvePeriod } from '../services/period.js'
+import { syncUpcoming } from '../services/upcoming.js'
 import { audit } from '../services/jobs.js'
 import { parseJson, parseOr400 } from '../util.js'
 
@@ -101,6 +102,15 @@ export const newsletterRoutes: FastifyPluginAsync = async (app) => {
       anchor: query.anchor ? Number(query.anchor) : null,
     })
     return resolvePeriod(q.cadence, q.anchor ?? Date.now())
+  })
+
+  /** Refreshes `upcoming_items` now instead of waiting for the 05:30 cron. */
+  app.post('/api/newsletter/upcoming/sync', async (_req, reply) => {
+    try {
+      return await syncUpcoming()
+    } catch (err) {
+      return reply.code(502).send({ error: (err as Error).message })
+    }
   })
 
   /**
