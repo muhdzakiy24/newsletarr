@@ -1,14 +1,37 @@
 import { useCallback, useEffect, useState } from 'react'
 import type {
   AuthState,
+  Cadence,
   ConnectionKind,
   ConnectionPublic,
   DiscordTargetPublic,
+  ExecutionPlanEntry,
   HealthReport,
-  MediaItemWithStats,
+  LibraryResponse,
   ProbeResult,
+  Removal,
+  RemovalState,
+  RenderedIssue,
+  ResolvedPeriod,
+  RetentionRule,
+  RetentionRuleInput,
+  SectionKind,
   SyncSummary,
+  Template,
+  TemplateConfig,
 } from '@newsletarr/shared'
+
+/** A queue row: the removal plus enough of the item to read it. */
+export interface RemovalRow extends Removal {
+  title: string
+  kind: string | null
+  year: number | null
+  sizeBytes: number | null
+  libraryName: string | null
+  snoozedUntil: number | null
+}
+
+export type { RemovalState }
 
 export class ApiError extends Error {
   constructor(
@@ -90,9 +113,7 @@ export const api = {
   library: (params: Record<string, string | number | undefined>) => {
     const qs = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v))
-    return call<{ items: MediaItemWithStats[]; total: number; limit: number; offset: number }>(
-      `/api/library?${qs.toString()}`,
-    )
+    return call<LibraryResponse>(`/api/library?${qs.toString()}`)
   },
   syncStatus: () =>
     call<{ lastRun: { startedAt: number; finishedAt: number | null; ok: boolean | null; error: string | null } | null; itemCount: number }>(
@@ -115,6 +136,82 @@ export const api = {
       missingPosters: string[]
       warnings: string[]
     }>('/api/render/collage', { method: 'POST', body: JSON.stringify(body) }),
+
+  templates: () => call<Template[]>('/api/templates'),
+  saveTemplate: (id: string, body: { name?: string; enabled?: boolean; config?: TemplateConfig }) =>
+    call<{ template: Template; warnings: string[] }>(`/api/templates/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  period: (cadence: Cadence, anchor?: number) =>
+    call<ResolvedPeriod>(`/api/newsletter/period?cadence=${cadence}${anchor ? `&anchor=${anchor}` : ''}`),
+  previewIssue: (body: { cadence: Cadence; anchor?: number; sections: SectionKind[] }) =>
+    call<RenderedIssue>('/api/newsletter/preview', { method: 'POST', body: JSON.stringify(body) }),
+  sendIssue: (body: {
+    cadence: Cadence
+    anchor?: number
+    sections: SectionKind[]
+    targetId: string
+    mode?: 'create' | 'update'
+  }) =>
+    call<{
+      issueId: string
+      period: string
+      periodLabel: string
+      messageIds: string[]
+      updated: boolean
+      warnings: string[]
+    }>('/api/newsletter/send', { method: 'POST', body: JSON.stringify(body) }),
+  retentionRules: () => call<RetentionRule[]>('/api/retention/rules'),
+  saveRetentionRule: (id: string, body: RetentionRuleInput) =>
+    call<RetentionRule>(`/api/retention/rules/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  syncPlayStats: () =>
+    call<{ items: number; withPlays: number; durationMs: number; warnings: string[] }>(
+      '/api/retention/sync-stats',
+      { method: 'POST' },
+    ),
+  scanRetention: () =>
+    call<{ evaluated: number; rulesRun: number; created: number; protectedCount: number; warnings: string[] }>(
+      '/api/retention/scan',
+      { method: 'POST' },
+    ),
+  removals: (params: Record<string, string | number | undefined> = {}) => {
+    const qs = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v))
+    return call<{ items: RemovalRow[]; limit: number; offset: number }>(`/api/removals?${qs.toString()}`)
+  },
+  approveRemoval: (id: string, body: { graceDays?: number; removeAfter?: number; note?: string }) =>
+    call<RemovalRow>(`/api/removals/${id}/approve`, { method: 'POST', body: JSON.stringify(body) }),
+  spareRemoval: (id: string, body: { days?: number } = {}) =>
+    call<RemovalRow>(`/api/removals/${id}/spare`, { method: 'POST', body: JSON.stringify(body) }),
+  retryRemoval: (id: string) => call<RemovalRow>(`/api/removals/${id}/retry`, { method: 'POST' }),
+  retentionPlan: () =>
+    call<{ dryRun: boolean; entries: ExecutionPlanEntry[] }>('/api/retention/plan'),
+  executeRemovals: (ids?: string[]) =>
+    call<{
+      dryRun: boolean
+      executed: number
+      skipped: number
+      failed: number
+      freedBytes: number
+      entries: ExecutionPlanEntry[]
+    }>('/api/retention/execute', { method: 'POST', body: JSON.stringify(ids ? { ids } : {}) }),
+
+  issues: () =>
+    call<
+      Array<{
+        id: string
+        period: string
+        cadence: Cadence
+        state: string
+        targetLabel: string
+        publishedAt: number | null
+        error: string | null
+        createdAt: number
+        sections: Array<{ section: SectionKind; count: number }>
+      }>
+    >('/api/issues'),
 }
 
 /** Minimal data-fetching hook — enough for this app without pulling in a query library. */

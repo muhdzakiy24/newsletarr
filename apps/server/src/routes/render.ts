@@ -5,6 +5,7 @@ import { CollageLayout } from '@newsletarr/shared'
 import { db, schema } from '../db/index.js'
 import { getPoster } from '../render/posterCache.js'
 import { readSavedCollage, renderCollage, saveCollage, type CollageTile } from '../render/collage.js'
+import { parseOr400 } from '../util.js'
 
 const RenderRequest = z.object({
   itemIds: z.array(z.string()).min(1).max(60),
@@ -22,10 +23,8 @@ export const renderRoutes: FastifyPluginAsync = async (app) => {
    * you approve is what ships.
    */
   app.post('/api/render/collage', async (req, reply) => {
-    const parsed = RenderRequest.safeParse(req.body)
-    if (!parsed.success) return reply.code(400).send({ error: 'Invalid input', issues: parsed.error.issues })
-    const { itemIds, badges, inline } = parsed.data
-    const layout = CollageLayout.parse(parsed.data.layout ?? {})
+    const { itemIds, badges, inline, layout: rawLayout } = parseOr400(RenderRequest, req.body)
+    const layout = CollageLayout.parse(rawLayout ?? {})
 
     const rows = db.select().from(schema.mediaItems).where(inArray(schema.mediaItems.id, itemIds)).all()
     if (rows.length === 0) return reply.code(404).send({ error: 'None of those item ids exist in the local cache.' })

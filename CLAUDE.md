@@ -10,6 +10,7 @@ npm run dev            # API :3901 + Vite :5173 (proxies /api)
 npm run typecheck      # shared build + tsc --noEmit on server and web
 npm run build          # full production build
 npm run db:migrate     # apply migrations manually (the server also does this on boot)
+npm test -w @newsletarr/server   # node:test, TZ-pinned — period math and the template engine
 ```
 
 Native modules (`better-sqlite3`, `sharp`) need install scripts approved:
@@ -18,7 +19,14 @@ Native modules (`better-sqlite3`, `sharp`) need install scripts approved:
 After **any Node major upgrade**, both need rebuilding or the server dies at boot with
 `ERR_DLOPEN_FAILED` / `NODE_MODULE_VERSION` mismatch: `npm rebuild better-sqlite3 sharp`.
 
-Running the server needs `APP_SECRET` in the environment or it exits with a validation error.
+Running the server needs `APP_SECRET`, which normally comes from `.env` at the repo root. `env.ts`
+loads it via Node's `process.loadEnvFile` (no `dotenv`) and finds it by **walking up from the cwd** —
+necessary because npm runs a workspace script with `apps/server` as the cwd. Real environment
+variables take precedence over the file. `ENV_FILE` overrides the path.
+
+For the same reason a **relative `DATA_DIR` is anchored to the `.env` directory, not the cwd**.
+Anchoring it to the cwd puts the database in `apps/server/data` under `npm run dev` and in `./data`
+when launched from the root — one install, two databases, and a very confusing bug report.
 
 ## Conventions that will bite you
 
@@ -63,12 +71,25 @@ Discord's per-webhook bucket is narrow; 429s are retried from `retry_after`. `se
 bodies must not set `Content-Type` — `FormData` supplies its own boundary.
 
 **Jellystat (`connectors/jellystat.ts`).** Paths came off a live **1.1.11** `/swagger/` document (the
-spec is inlined in `swagger-ui-init.js`, not served as `swagger.json`). Two traps: statistics live
-under `/stats`, not `/api` — only `getItemHistory` and `getLibraries` are `/api` — and auth middleware
-runs *before* routing, so a wrong path answers **401, never 404**. You cannot probe for a path by
-status code; the Swagger document is the only authority. Body params are lower-case (`libraryid`,
-`itemid`). Response schemas are absent from the spec, so the row field names are inferred and every
-reader tolerates both a bare array and a `{ results }` envelope.
+spec is inlined in `swagger-ui-init.js`, not served as `swagger.json`); the response shapes were then
+verified against a running 1.1.11 instance, because the spec is swagger-autogen output and carries
+**no response schemas**. Traps:
+
+- Statistics live under `/stats`, not `/api` — only `getItemHistory` and `getLibraries` are `/api`.
+  Body params are lower-case (`libraryid`, `itemid`). Readers tolerate both a bare array and a
+  `{ results }` envelope.
+- Auth runs before routing **only when unauthenticated**: with no token every path answers 401, which
+  is what once made path-probing look impossible. With a valid token a wrong path answers 404, and a
+  wrong token answers 403.
+- In a playback row, `NowPlayingItemId` is the **series or movie** id and `EpisodeId` is a different
+  item, not an alternative spelling. `media_items` caches no episodes, so only `NowPlayingItemId` and
+  `SeasonId` can ever match — and crediting a play to the season is the only way a season row ever
+  gets a play count.
+- `getLibraryLastPlayed.LastPlayed` is a Postgres **interval** (an age, not a timestamp), and the
+  endpoint returns one row per episode *per user*, unordered. Convert against `now` and keep the max.
+- `playbackAggregates()` reads at least 90 days whatever `sinceDays` says, so `plays30d`/`plays90d`
+  keep their meaning; only `playsInWindow` follows `sinceDays`. Lifetime counts come from
+  `libraryPlayTotals()` (`times_played`), not from counting log rows.
 
 **Auth (`auth/*`, `routes/auth.ts`).** Passwords use **Node's built-in scrypt on purpose** — do not
 swap in argon2 or bcrypt, both are native addons and a Node upgrade that breaks the login path locks
@@ -77,12 +98,56 @@ per-request from `req.protocol`; hardcoding `true` breaks plain-HTTP LAN install
 single-admin invariant is enforced by the `singleton` column in migration 0002, so `POST
 /api/setup/admin` racing itself fails at the database rather than creating a second account.
 
+**Issue assembly (`services/issue.ts`).** `renderIssue()` is called by both the preview endpoint and
+`publishIssue()` — that shared call is the entire basis for "preview == what ships", so never add a
+publish-only branch inside it. Traps:
+
+- **Periods are local-time, end-exclusive `[start, end)`** (`services/period.ts`). `TZ` from `.env`
+  is already applied to the process by `loadEnvFile`, so plain `Date` component math is correct;
+  don't reach for a date library. The ISO week number comes off the week's **Thursday** (`+3` from
+  the Monday-based day index, not `+4`) — get that wrong and only the year-boundary week is wrong,
+  which is exactly the bug nobody notices until January. `newsletter.test.ts` pins it.
+- **`{{periodLabel}}`, not `{{monthName}} {{year}}`.** The month tokens still exist, but a template
+  using them reads as a lie under a weekly cadence. Migration 0004 rewrote the seeded templates that
+  no human had edited (`updated_at = created_at`); anything edited was deliberately left alone.
+- **Idempotency is `targetId:periodKey`** on a UNIQUE column, so a double-click loses at the database.
+  A resend reuses the messages already on Discord whenever the prior attempt was `failed` or
+  `publishing` — a publish that died on message 2 of 3 must not repost message 1.
+- **`approved → announced` happens only in `publishIssue`**, in the same transaction that marks the
+  issue published. It is the gate the whole deletion design rests on; nothing else may set it.
+- The template engine (`render/template.ts`) treats `0` and `''` as absent in `{{#token}}` blocks,
+  and conditional blocks **do not nest**.
+
 **Removal state machine (`shared/retention.ts`).** `candidate → approved → announced → executing →
 removed`, with `spared` and `failed` as exits. `EXECUTABLE_FROM` is deliberately just `['announced']`.
-When milestone 5 lands the executor, the notice-period check belongs in the same transaction as the
-state transition — not in a route handler.
+
+**Deletion (`services/executor.ts`).** The whole gate is one `UPDATE ... WHERE` in `claim()` — state,
+`remove_after`, and the `announced_at + min_notice_days` arithmetic are all checked in the statement
+that performs the transition, so nothing can validate a stale read and then delete. `changes === 0`
+means "someone else got it, or the gate does not hold"; either way the caller must not delete. Traps:
+
+- **A season must never route to Sonarr.** There is no delete-one-season endpoint —
+  `DELETE /api/v3/series/{id}` removes the entire show. `routeFor()` sends seasons to Jellyfin or
+  nowhere, and `retention.test.ts` pins it.
+- **A dry run must not transition anything.** It reports the plan and returns; moving a row would
+  consume a removal that a later real run should still act on.
+- **Unknown fields never satisfy a filter** (`matchesFilter`). A null added-date, rating or size
+  answers "no", because the permissive reading turns missing metadata into a deletion.
+- **`scanForCandidates` refuses to run until playback stats exist.** On a never-synced database every
+  item reads as unwatched, which would make the entire library a candidate in one pass.
+- `syncPlayStats` writes an explicit zero row for every item — that is what lets "we know it has no
+  plays" be distinguishable from "we have never looked".
+- Rules carrying `excludeCollections` refuse to run: collection membership is not synced yet, and
+  silently ignoring a shield would delete exactly what it was meant to protect.
+
+`npm test` runs against `DATA_DIR=./.test-data`, never the real database. `executor.db.test.ts`
+exercises the claim statement against real SQL; `retention.test.ts` pins the pure gate logic.
 
 ## Not yet built
 
-Milestones 3–6 in the README: template engine, issue lifecycle, retention queue, Upcoming. The
-scheduler has commented hook points for the monthly publish and the daily removal sweep.
+Milestones 4 and 6 in the README: scheduling and Upcoming. The scheduler has a commented hook point
+for the periodic publish — `publishIssue()` is what it should call.
+
+`upcoming_items` is still unpopulated, so the Upcoming section renders empty and `hideWhenEmpty`
+drops it. Milestone 6 fills the table; the newsletter side needs no change. `removals` is now
+populated by `services/retention.ts`.

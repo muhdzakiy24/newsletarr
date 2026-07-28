@@ -16,7 +16,7 @@ async function main(): Promise<void> {
 
   await app.listen({ host: env.HOST, port: env.PORT })
   app.log.info(
-    { dataDir: env.dirs.data, tz: env.TZ, deleteDryRun: env.DELETE_DRY_RUN },
+    { dataDir: env.dirs.data, tz: env.TZ, deleteDryRun: env.DELETE_DRY_RUN, envFile: env.envFile },
     `newsletarr listening on http://${env.HOST}:${env.PORT}`,
   )
   if (env.DELETE_DRY_RUN) {

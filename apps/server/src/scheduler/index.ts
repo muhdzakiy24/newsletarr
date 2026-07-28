@@ -5,6 +5,10 @@ import { syncJellyfinLibrary } from '../services/sync.js'
 import { pruneposterCache } from '../render/posterCache.js'
 import { recordJobRun } from '../services/jobs.js'
 import { pruneExpiredSessions } from '../auth/sessions.js'
+import { syncPlayStats } from '../services/playstats.js'
+import { scanForCandidates } from '../services/retention.js'
+import { executeDueRemovals } from '../services/executor.js'
+import { connectors } from '../connectors/registry.js'
 
 /**
  * In-process cron. A self-hosted single-user app does not justify Redis and a
@@ -44,10 +48,44 @@ export function startScheduler(log: FastifyBaseLogger): Cron[] {
       if (removed > 0) log.info({ removed }, 'expired sessions pruned')
     }),
 
-    // Milestone 4/5 hook points, registered now so the cadence is visible in one
-    // place: assemble+publish the monthly issue, and execute due removals.
-    //   new Cron('0 9 1 * *', opts, publishMonthlyIssue)
-    //   new Cron('0 5 * * *', opts, executeDueRemovals)
+    /**
+     * Curation, in dependency order and deliberately spread out: statistics at
+     * 04:15 (the library sync at 04:00 decides which items exist), candidates at
+     * 04:45 once those numbers are fresh, execution at 05:00.
+     *
+     * Nothing here can delete anything the newsletter has not already announced
+     * — the gate lives in the executor's claim statement, not in this schedule —
+     * and `DELETE_DRY_RUN` still blocks execution globally.
+     */
+    new Cron('15 4 * * *', opts, async () => {
+      if (!connectors.get('jellystat')) return
+      try {
+        const summary = await syncPlayStats()
+        log.info({ summary }, 'playback statistics synced')
+      } catch (err) {
+        log.error({ err }, 'playback statistics sync failed')
+      }
+    }),
+
+    new Cron('45 4 * * *', opts, async () => {
+      try {
+        const summary = await scanForCandidates()
+        if (summary.created > 0) log.info({ summary }, 'retention scan produced new candidates')
+        for (const warning of summary.warnings) log.warn({ warning }, 'retention scan warning')
+      } catch (err) {
+        // A never-synced install throws here by design; not worth an error line.
+        log.info({ err: (err as Error).message }, 'retention scan skipped')
+      }
+    }),
+
+    new Cron('0 5 * * *', opts, async () => {
+      try {
+        const summary = await executeDueRemovals()
+        if (summary.executed > 0 || summary.failed > 0) log.info({ summary }, 'removals executed')
+      } catch (err) {
+        log.error({ err }, 'removal execution failed')
+      }
+    }),
   ]
 
   for (const job of jobs) {

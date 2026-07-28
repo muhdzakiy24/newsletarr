@@ -23,9 +23,10 @@ Named to sit alongside Radarr, Sonarr and the rest of the \*arr shelf. It talks 
 > Read the rest of this file with that in mind. It is unusually well-documented for a project whose
 > author has not yet read all of it.
 
-Status: **milestone 1 complete** (see [Roadmap](#roadmap)). Connections, library sync, the collage
-renderer, Discord delivery and single-admin auth all work. Newsletter assembly and the retention
-queue are next.
+Status: **milestones 3 and 5 complete** (see [Roadmap](#roadmap)). Connections, library sync, the
+collage renderer, Discord delivery, single-admin auth, newsletter assembly with a live preview and a
+manual send, and the retention queue with gated deletion all work. Scheduling per channel
+(milestone 4) and Upcoming (milestone 6) are next.
 
 ---
 
@@ -122,6 +123,15 @@ npm install
 npm run dev
 ```
 
+`.env` is read automatically. The server locates it by walking up from its working directory, because
+npm runs a workspace script with that workspace as the cwd while `.env` lives at the repo root — so
+`.env` is found whichever way you launch. Set `ENV_FILE` to override the location. Real environment
+variables always win over the file, which is what keeps docker-compose authoritative. Loading uses
+Node's own `process.loadEnvFile`, so there is no `dotenv` dependency.
+
+A relative `DATA_DIR` is resolved against the directory holding `.env`, not the cwd — otherwise
+`npm run dev` and a launch from the repo root would quietly use two different databases.
+
 `npm run dev` starts the API on **:3901** and the Vite dev server on **:5173** (which proxies `/api`,
 so the app talks to a same-origin `/api` in both dev and production). Open
 <http://localhost:5173>.
@@ -186,7 +196,21 @@ Everything except the four rows marked *public* requires a session cookie.
 | `GET` | `/api/library` | Search, filter, sort; joins playback stats |
 | `POST` | `/api/library/sync` | Pull from Jellyfin (idempotent; soft-deletes vanished items) |
 | `POST` | `/api/render/collage` | The preview pane's endpoint — same code path publishing uses |
+| `GET/PUT` | `/api/templates`, `/api/templates/:id` | Save returns `warnings` for tokens nothing will fill |
+| `GET` | `/api/newsletter/period` | What a cadence + anchor resolves to, in server-local time |
+| `POST` | `/api/newsletter/preview` | Renders an issue without sending it |
+| `POST` | `/api/newsletter/send` | Publishes. `mode: "update"` edits the existing post in place |
+| `GET` | `/api/issues` | Publish history with per-section counts |
 | `GET` | `/api/jobs`, `/api/audit` | Why the last issue did or did not go out |
+| `GET/POST/PUT/DELETE` | `/api/retention/rules` | Retention rules; `protect` rules shield items from `suggest` rules |
+| `POST` | `/api/retention/sync-stats` | Pull playback history from Jellystat — the input to every rule |
+| `POST` | `/api/retention/scan` | Evaluate rules into `candidate` removals. `409` until stats have synced once |
+| `GET` | `/api/removals` | The curation queue, filterable by state |
+| `POST` | `/api/removals/:id/approve` | `candidate → approved`, with `graceDays` or an explicit `removeAfter` |
+| `POST` | `/api/removals/:id/spare` | Keeps the item — permanently, or for `days` |
+| `POST` | `/api/removals/:id/retry` | Puts a `failed` removal back to `announced`; every gate is re-checked |
+| `GET` | `/api/retention/plan` | Read-only: what would be deleted, and what is blocking each one |
+| `POST` | `/api/retention/execute` | Runs the executor. Gated; a no-op while `DELETE_DRY_RUN` is on |
 
 ## Roadmap
 
@@ -198,22 +222,21 @@ Everything except the four rows marked *public* requires a session cookie.
       allow-listed API, and a first-run wizard covering admin → Jellyfin → optional services →
       Discord.
 - [ ] **2 — Library browser polish.** Episode→season rollup in the UI, collection membership.
-- [ ] **3 — Template engine + preview + manual send.** `{{token}}` interpolation against a typed
-      context, live Discord-accurate preview, first real webhook newsletter.
-- [ ] **4 — Issue lifecycle + scheduling.** `draft → scheduled → published`, idempotent publish,
-      edit-in-place as the period progresses, and **selectable cadence** — see the note below.
-- [ ] **5 — Retention rules + curation queue.** Jellystat-driven candidates, approval with grace
+- [x] **3 — Template engine + preview + manual send.** `{{token}}` interpolation against a typed
+      context, live Discord-accurate preview, weekly or monthly cadence, and a manual send that is
+      idempotent per target+period.
+- [ ] **4 — Scheduling.** A cron per Discord target, `scheduled` state, and an automatic
+      edit-in-place as the period progresses. The publish path underneath it is done.
+- [x] **5 — Retention rules + curation queue.** Jellystat-driven candidates, approval with grace
       period or explicit date, gated execution via \*arr.
 - [ ] **6 — Upcoming.** Sonarr/Radarr calendars joined to Jellyseerr requests.
 
 ## Known gaps
 
-- **Cadence is monthly-only in the code today.** Weekly is the design intent, but `IssueInput.period`
-  is currently a `YYYY-MM` string and `SECTION_META` hardcodes the labels "New this month" /
-  "Leaving this month" / "Coming next month". Generalising means a period type (`weekly` | `monthly`)
-  with a start/end pair, period-relative labels, and a schedule per Discord target. That work belongs
-  in milestone 4 and should land before the first real issue is published, so no issue is written
-  under the old shape.
+- **Cadence is chosen per send, not per channel.** Weekly and monthly both work, but the cadence is
+  picked in the UI each time rather than stored against a Discord target. A schedule per target is
+  milestone 4; nothing about the stored shape has to change for it, since issues already carry their
+  cadence and resolved window.
 - **Jellystat response *shapes* are still unverified**, though the paths no longer are. `PATHS` in
   `connectors/jellystat.ts` was read off a live Jellystat **1.1.11** Swagger document, so the routes,
   the `x-api-token` header and the (lower-case) body parameter names are confirmed. What the document
@@ -224,7 +247,14 @@ Everything except the four rows marked *public* requires a session cookie.
 - **Do not expose port 3901 to the internet.** There is auth now, but it has not been through a
   security review, there is no rate limit beyond the login throttle, and there is no password reset.
   Behind a reverse proxy or on the LAN is the intended deployment.
-- Play counts stay empty until milestone 5 wires the Jellystat sync.
+- **`excludeCollections` does not work yet, and says so loudly.** Jellyfin collection membership is
+  not synced (milestone 2), so a rule carrying that filter *refuses to run* and reports why, rather
+  than quietly ignoring a "Keep Forever" shield and proposing the titles it was meant to protect.
+  The seeded starter rule uses it, so enabling that rule as-is produces a warning and no candidates
+  — clear the filter, or wait for milestone 2.
+- **Retention needs Jellystat.** There is no Jellyfin `UserData` fallback for play statistics yet;
+  `POST /api/retention/scan` refuses to run until statistics have been synced at least once, because
+  on a never-synced database every title reads as unwatched and the whole library becomes a candidate.
 
 ## License
 

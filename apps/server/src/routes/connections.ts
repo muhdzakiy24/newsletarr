@@ -11,21 +11,18 @@ import { db, schema } from '../db/index.js'
 import { decryptSecret, encryptSecret } from '../crypto/secrets.js'
 import { connectors } from '../connectors/registry.js'
 import { audit } from '../services/jobs.js'
+import { parseJson, parseOr400 } from '../util.js'
 
+// Field-by-field on purpose: this is the boundary that keeps `secretEnc` out of
+// the response. A spread would leak the credential the day a column is added.
 function toPublic(row: typeof schema.connections.$inferSelect): ConnectionPublic {
-  let extra: Record<string, unknown> = {}
-  try {
-    extra = JSON.parse(row.extraJson) as Record<string, unknown>
-  } catch {
-    extra = {}
-  }
   return {
     kind: row.kind as ConnectionPublic['kind'],
     label: row.label,
     baseUrl: row.baseUrl,
     hasSecret: Boolean(row.secretEnc),
     enabled: row.enabled,
-    extra,
+    extra: parseJson<Record<string, unknown>>(row.extraJson, {}),
     lastCheckAt: row.lastCheckAt,
     lastCheckOk: row.lastCheckOk,
     lastCheckError: row.lastCheckError,
@@ -65,11 +62,7 @@ export const connectionRoutes: FastifyPluginAsync = async (app) => {
     const kind = ConnectionKind.safeParse(req.params.kind)
     if (!kind.success) return reply.code(404).send({ error: 'Unknown connection kind' })
 
-    const parsed = ConnectionInput.safeParse(req.body)
-    if (!parsed.success) {
-      return reply.code(400).send({ error: 'Invalid input', issues: parsed.error.issues })
-    }
-    const input = parsed.data
+    const input = parseOr400(ConnectionInput, req.body)
     const meta = CONNECTION_META[kind.data]
     if (meta.needsBaseUrl && !input.baseUrl.trim()) {
       return reply.code(400).send({ error: `${meta.label} needs a base URL.` })
@@ -123,12 +116,7 @@ export const connectionRoutes: FastifyPluginAsync = async (app) => {
     let connector
     if (body.baseUrl !== undefined || body.secret !== undefined) {
       const existing = db.select().from(schema.connections).where(eq(schema.connections.kind, kind.data)).get()
-      let extra: Record<string, unknown> = {}
-      try {
-        extra = body.extra ?? (existing ? (JSON.parse(existing.extraJson) as Record<string, unknown>) : {})
-      } catch {
-        extra = {}
-      }
+      const extra = body.extra ?? parseJson<Record<string, unknown>>(existing?.extraJson, {})
       // Reuse the stored secret when the form left the field untouched.
       let secret = body.secret ?? null
       if (secret === null && existing?.secretEnc) {

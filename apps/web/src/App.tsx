@@ -6,6 +6,8 @@ import { ConnectionsPage } from './pages/Connections.js'
 import { ChannelsPage } from './pages/Channels.js'
 import { LibraryPage } from './pages/Library.js'
 import { CollagePage } from './pages/Collage.js'
+import { NewsletterPage } from './pages/Newsletter.js'
+import { RetentionPage } from './pages/Retention.js'
 import { LoginPage } from './pages/Login.js'
 import { SetupPage } from './pages/Setup.js'
 
@@ -14,12 +16,14 @@ const TABS = [
   { id: 'channels', label: 'Channels' },
   { id: 'library', label: 'Library' },
   { id: 'collage', label: 'Collage' },
+  { id: 'newsletter', label: 'Newsletters' },
+  { id: 'retention', label: 'Leaving queue' },
 ] as const
 
 type TabId = (typeof TABS)[number]['id']
 
-/** Milestone 1 shell. Newsletters, retention queue and issue history land in 3–5. */
-const PLANNED = ['Newsletters', 'Leaving queue', 'History']
+/** Still to come: Upcoming (milestone 6). */
+const PLANNED: string[] = []
 
 /**
  * Three screens behind one gate: the wizard until an admin exists and setup has
@@ -167,6 +171,13 @@ function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (sta
   const toggle = (id: string) =>
     setSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
 
+  /** Bulk form of `toggle`, for "select all seasons" — one state update, not one per id. */
+  const setMany = (ids: string[], on: boolean) =>
+    setSelection((prev) => {
+      const rest = prev.filter((x) => !ids.includes(x))
+      return on ? [...rest, ...ids] : rest
+    })
+
   return (
     <div className="mx-auto max-w-6xl px-5 py-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -231,8 +242,12 @@ function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (sta
 
       {tab === 'connections' ? <ConnectionsPage /> : null}
       {tab === 'channels' ? <ChannelsPage /> : null}
-      {tab === 'library' ? <LibraryPage selection={selection} onToggle={toggle} /> : null}
+      {tab === 'library' ? (
+        <LibraryPage selection={selection} onToggle={toggle} onToggleMany={setMany} />
+      ) : null}
       {tab === 'collage' ? <CollagePage selection={selection} onClear={() => setSelection([])} /> : null}
+      {tab === 'newsletter' ? <NewsletterPage /> : null}
+      {tab === 'retention' ? <RetentionPage /> : null}
     </div>
   )
 }

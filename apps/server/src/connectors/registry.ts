@@ -1,13 +1,14 @@
 import { eq } from 'drizzle-orm'
-import { ConnectionKind, type ProbeResult } from '@newsletarr/shared'
+import type { ConnectionKind } from '@newsletarr/shared'
 import { db, schema } from '../db/index.js'
 import { decryptSecret } from '../crypto/secrets.js'
+import { parseJson } from '../util.js'
 import { JellyfinConnector } from './jellyfin.js'
 import { JellystatConnector } from './jellystat.js'
 import { JellyseerrConnector } from './jellyseerr.js'
 import { RadarrConnector, SonarrConnector } from './arr.js'
 import { TmdbConnector } from './tmdb.js'
-import type { Connector, ConnectorCredentials } from './types.js'
+import type { ConnectorCredentials } from './types.js'
 
 export class ConnectionNotConfiguredError extends Error {
   constructor(readonly kind: ConnectionKind) {
@@ -62,29 +63,12 @@ export const connectors = {
       }
     }
 
-    let extra: Record<string, unknown> = {}
-    try {
-      extra = JSON.parse(row.extraJson) as Record<string, unknown>
-    } catch {
-      extra = {}
-    }
-
+    const extra = parseJson<Record<string, unknown>>(row.extraJson, {})
     return FACTORIES[kind]({ baseUrl: row.baseUrl, secret, extra })
   },
 
   /** Builds a connector from unsaved input, so "Test" works before "Save". */
   fromCredentials<K extends ConnectionKind>(kind: K, creds: ConnectorCredentials): ConnectorFor[K] {
     return FACTORIES[kind](creds)
-  },
-
-  async probeAll(): Promise<Record<ConnectionKind, ProbeResult | null>> {
-    const kinds = ConnectionKind.options
-    const entries = await Promise.all(
-      kinds.map(async (kind) => {
-        const c: Connector | null = connectors.get(kind)
-        return [kind, c ? await c.probe() : null] as const
-      }),
-    )
-    return Object.fromEntries(entries) as Record<ConnectionKind, ProbeResult | null>
   },
 }

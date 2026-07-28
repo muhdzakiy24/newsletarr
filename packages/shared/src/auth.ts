@@ -63,14 +63,3 @@ export const AuthState = z.object({
   user: SessionUser.nullable(),
 })
 export type AuthState = z.infer<typeof AuthState>
-
-/** Wizard steps, in order. `optional` steps can be skipped without configuring anything. */
-export const SETUP_STEPS = [
-  { id: 'admin', label: 'Admin account', optional: false },
-  { id: 'jellyfin', label: 'Jellyfin', optional: false },
-  { id: 'services', label: 'Optional services', optional: true },
-  { id: 'discord', label: 'Discord', optional: true },
-  { id: 'done', label: 'Done', optional: false },
-] as const
-
-export type SetupStepId = (typeof SETUP_STEPS)[number]['id']

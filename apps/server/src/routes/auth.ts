@@ -26,6 +26,7 @@ import {
   throttleReset,
 } from '../auth/store.js'
 import { audit } from '../services/jobs.js'
+import { parseOr400 } from '../util.js'
 
 /**
  * Cookie is httpOnly + SameSite=Lax and never readable by JS. `secure` is
@@ -79,14 +80,11 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (adminExists()) {
       return reply.code(409).send({ error: 'An admin account already exists. Sign in instead.' })
     }
-    const parsed = CreateAdminInput.safeParse(req.body)
-    if (!parsed.success) {
-      return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid input', issues: parsed.error.issues })
-    }
+    const input = parseOr400(CreateAdminInput, req.body)
 
     let user
     try {
-      user = await createAdmin(parsed.data.username, parsed.data.password)
+      user = await createAdmin(input.username, input.password)
     } catch (err) {
       // The singleton UNIQUE constraint tripped — two setup requests raced.
       if (/UNIQUE|constraint/i.test(err instanceof Error ? err.message : String(err))) {
@@ -97,7 +95,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
     issueSession(req, reply, user.id)
     recordLogin(user.id)
-    audit({ action: 'auth.admin.create', targetKind: 'user', targetId: user.id, actor: parsed.data.username })
+    audit({ action: 'auth.admin.create', targetKind: 'user', targetId: user.id, actor: input.username })
     req.log.info({ username: user.username }, 'admin account created via setup wizard')
 
     return reply.code(201).send(
@@ -154,17 +152,14 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/api/auth/password', async (req, reply) => {
     if (!req.user) return reply.code(401).send({ error: 'Not authenticated' })
-    const parsed = ChangePasswordInput.safeParse(req.body)
-    if (!parsed.success) {
-      return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid input' })
-    }
+    const input = parseOr400(ChangePasswordInput, req.body)
 
     const admin = getAdmin()
-    if (!admin || !(await verifyPassword(parsed.data.currentPassword, admin.passwordHash))) {
+    if (!admin || !(await verifyPassword(input.currentPassword, admin.passwordHash))) {
       return reply.code(401).send({ error: 'Current password is incorrect.' })
     }
 
-    await setPassword(admin.id, parsed.data.newPassword)
+    await setPassword(admin.id, input.newPassword)
     const revoked = destroyOtherSessions(admin.id, req.cookies[SESSION_COOKIE])
     audit({
       action: 'auth.password.change',

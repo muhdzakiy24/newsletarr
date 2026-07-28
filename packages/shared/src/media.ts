@@ -52,6 +52,33 @@ export const MediaItemWithStats = MediaItem.extend({
 })
 export type MediaItemWithStats = z.infer<typeof MediaItemWithStats>
 
+/**
+ * One top-level row of the library list. A season never stands on its own when
+ * its series is known — it hangs off the series entry instead, because a flat
+ * list of a dozen rows all called "Season 1" tells the reader nothing about what
+ * they are ticking.
+ */
+export const LibraryEntry = MediaItemWithStats.extend({
+  /**
+   * Every season of the series, not just the ones matching the query — the list
+   * is a picker, so a narrow filter should not hide sibling seasons from the
+   * dropdown. Empty for movies and for seasons whose series is not in the cache.
+   */
+  seasons: z.array(MediaItemWithStats),
+  /** True when the series row itself did not match the query and is present only to carry its seasons. */
+  seasonsOnly: z.boolean(),
+})
+export type LibraryEntry = z.infer<typeof LibraryEntry>
+
+export const LibraryResponse = z.object({
+  items: z.array(LibraryEntry),
+  /** Count of matching rows *before* seasons are folded into their series, so it stays comparable to `limit`. */
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+})
+export type LibraryResponse = z.infer<typeof LibraryResponse>
+
 export const LibraryQuery = z.object({
   q: z.string().max(200).optional(),
   kind: MediaKind.optional(),

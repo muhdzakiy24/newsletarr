@@ -16,4 +16,3 @@ sqlite.pragma('synchronous = NORMAL')
 
 export const db = drizzle(sqlite, { schema })
 export { schema }
-export type Db = typeof db

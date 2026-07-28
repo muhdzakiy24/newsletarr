@@ -74,6 +74,24 @@ export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
   )
 }
 
+export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return (
+    <textarea
+      {...props}
+      className={`w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-0)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)] ${props.className ?? ''}`}
+    />
+  )
+}
+
+export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select
+      {...props}
+      className={`w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-0)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)] ${props.className ?? ''}`}
+    />
+  )
+}
+
 export function StatusDot({ ok }: { ok: boolean | null }) {
   const color = ok === null ? '#6b6b78' : ok ? '#3ba55d' : '#ed4245'
   const title = ok === null ? 'Never tested' : ok ? 'Last test passed' : 'Last test failed'
