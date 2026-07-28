@@ -26,6 +26,13 @@ why the pin is `^12.11.1`; bumping the `node:` tag means checking the prebuild l
 numbers in the root `allowScripts` map are exact — bumping either native dep without updating its
 entry means npm silently skips the install script and the addon never gets a binary.
 
+`.github/workflows/ci.yml` gates every push on `npm ci && typecheck && test`, then publishes
+`ghcr.io/muhdzakiy24/newsletarr` — `:dev` from `staging`, `:stable` from `main`, semver + `:latest`
+from a `v*` tag, `:sha-<short>` always. Images are amd64 + arm64, so **a Dockerfile step that only
+works on one architecture fails the whole push**; a local `docker buildx build --platform linux/arm64`
+needs binfmt registered first (`docker run --privileged --rm tonistiigi/binfmt --install arm64`).
+Pull requests build amd64 only and push nothing.
+
 Running the server needs `APP_SECRET`, which normally comes from `.env` at the repo root. `env.ts`
 loads it via Node's `process.loadEnvFile` (no `dotenv`) and finds it by **walking up from the cwd** —
 necessary because npm runs a workspace script with `apps/server` as the cwd. Real environment

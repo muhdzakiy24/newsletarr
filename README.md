@@ -148,8 +148,12 @@ binaries: `npm approve-scripts better-sqlite3 && npm approve-scripts sharp && np
 ```bash
 echo "APP_SECRET=$(openssl rand -base64 48)" > .env
 echo "TZ=Asia/Jakarta" >> .env
-docker compose up -d --build
+docker compose up -d          # pulls ghcr.io/muhdzakiy24/newsletarr:stable
 ```
+
+Add `--build` to build the image locally instead of pulling. Published tags: `stable` (built from
+`main`), `dev` (from `staging`), `1.2.3`/`1.2`/`latest` (from a `v*` git tag), and `sha-<short>` for
+pinning an exact commit. All are amd64 + arm64. Set `TAG=dev` in `.env` to follow staging.
 
 Then open <http://localhost:3901>. SQLite, the poster cache and rendered collages live in `./data`.
 

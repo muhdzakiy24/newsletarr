@@ -1,7 +1,9 @@
 services:
   newsletarr:
+    # `stable` is built from main, `dev` from staging. Both are multi-arch
+    # (amd64/arm64). `docker compose build` still builds locally under this name.
+    image: ghcr.io/muhdzakiy24/newsletarr:${TAG:-stable}
     build: .
-    image: newsletarr:0.1.0
     container_name: newsletarr
     restart: unless-stopped
     ports:
