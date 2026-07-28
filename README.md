@@ -23,9 +23,10 @@ Named to sit alongside Radarr, Sonarr and the rest of the \*arr shelf. It talks 
 > Read the rest of this file with that in mind. It is unusually well-documented for a project whose
 > author has not yet read all of it.
 
-Status: **milestone 3 complete** (see [Roadmap](#roadmap)). Connections, library sync, the collage
-renderer, Discord delivery, single-admin auth, and newsletter assembly with a live preview and a
-manual send all work, weekly or monthly. Scheduling and the retention queue are next.
+Status: **milestones 3 and 5 complete** (see [Roadmap](#roadmap)). Connections, library sync, the
+collage renderer, Discord delivery, single-admin auth, newsletter assembly with a live preview and a
+manual send, and the retention queue with gated deletion all work. Scheduling per channel
+(milestone 4) and Upcoming (milestone 6) are next.
 
 ---
 
@@ -201,6 +202,15 @@ Everything except the four rows marked *public* requires a session cookie.
 | `POST` | `/api/newsletter/send` | Publishes. `mode: "update"` edits the existing post in place |
 | `GET` | `/api/issues` | Publish history with per-section counts |
 | `GET` | `/api/jobs`, `/api/audit` | Why the last issue did or did not go out |
+| `GET/POST/PUT/DELETE` | `/api/retention/rules` | Retention rules; `protect` rules shield items from `suggest` rules |
+| `POST` | `/api/retention/sync-stats` | Pull playback history from Jellystat — the input to every rule |
+| `POST` | `/api/retention/scan` | Evaluate rules into `candidate` removals. `409` until stats have synced once |
+| `GET` | `/api/removals` | The curation queue, filterable by state |
+| `POST` | `/api/removals/:id/approve` | `candidate → approved`, with `graceDays` or an explicit `removeAfter` |
+| `POST` | `/api/removals/:id/spare` | Keeps the item — permanently, or for `days` |
+| `POST` | `/api/removals/:id/retry` | Puts a `failed` removal back to `announced`; every gate is re-checked |
+| `GET` | `/api/retention/plan` | Read-only: what would be deleted, and what is blocking each one |
+| `POST` | `/api/retention/execute` | Runs the executor. Gated; a no-op while `DELETE_DRY_RUN` is on |
 
 ## Roadmap
 
@@ -217,7 +227,7 @@ Everything except the four rows marked *public* requires a session cookie.
       idempotent per target+period.
 - [ ] **4 — Scheduling.** A cron per Discord target, `scheduled` state, and an automatic
       edit-in-place as the period progresses. The publish path underneath it is done.
-- [ ] **5 — Retention rules + curation queue.** Jellystat-driven candidates, approval with grace
+- [x] **5 — Retention rules + curation queue.** Jellystat-driven candidates, approval with grace
       period or explicit date, gated execution via \*arr.
 - [ ] **6 — Upcoming.** Sonarr/Radarr calendars joined to Jellyseerr requests.
 
@@ -237,7 +247,14 @@ Everything except the four rows marked *public* requires a session cookie.
 - **Do not expose port 3901 to the internet.** There is auth now, but it has not been through a
   security review, there is no rate limit beyond the login throttle, and there is no password reset.
   Behind a reverse proxy or on the LAN is the intended deployment.
-- Play counts stay empty until milestone 5 wires the Jellystat sync.
+- **`excludeCollections` does not work yet, and says so loudly.** Jellyfin collection membership is
+  not synced (milestone 2), so a rule carrying that filter *refuses to run* and reports why, rather
+  than quietly ignoring a "Keep Forever" shield and proposing the titles it was meant to protect.
+  The seeded starter rule uses it, so enabling that rule as-is produces a warning and no candidates
+  — clear the filter, or wait for milestone 2.
+- **Retention needs Jellystat.** There is no Jellyfin `UserData` fallback for play statistics yet;
+  `POST /api/retention/scan` refuses to run until statistics have been synced at least once, because
+  on a never-synced database every title reads as unwatched and the whole library becomes a candidate.
 
 ## License
 

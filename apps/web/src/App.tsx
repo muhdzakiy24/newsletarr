@@ -7,6 +7,7 @@ import { ChannelsPage } from './pages/Channels.js'
 import { LibraryPage } from './pages/Library.js'
 import { CollagePage } from './pages/Collage.js'
 import { NewsletterPage } from './pages/Newsletter.js'
+import { RetentionPage } from './pages/Retention.js'
 import { LoginPage } from './pages/Login.js'
 import { SetupPage } from './pages/Setup.js'
 
@@ -16,12 +17,13 @@ const TABS = [
   { id: 'library', label: 'Library' },
   { id: 'collage', label: 'Collage' },
   { id: 'newsletter', label: 'Newsletters' },
+  { id: 'retention', label: 'Leaving queue' },
 ] as const
 
 type TabId = (typeof TABS)[number]['id']
 
-/** Still to come: the retention queue (milestone 5) and Upcoming (milestone 6). */
-const PLANNED = ['Leaving queue']
+/** Still to come: Upcoming (milestone 6). */
+const PLANNED: string[] = []
 
 /**
  * Three screens behind one gate: the wizard until an admin exists and setup has
@@ -245,6 +247,7 @@ function Dashboard({ user, onSignedOut }: { user: SessionUser; onSignedOut: (sta
       ) : null}
       {tab === 'collage' ? <CollagePage selection={selection} onClear={() => setSelection([])} /> : null}
       {tab === 'newsletter' ? <NewsletterPage /> : null}
+      {tab === 'retention' ? <RetentionPage /> : null}
     </div>
   )
 }

@@ -120,15 +120,34 @@ publish-only branch inside it. Traps:
 
 **Removal state machine (`shared/retention.ts`).** `candidate → approved → announced → executing →
 removed`, with `spared` and `failed` as exits. `EXECUTABLE_FROM` is deliberately just `['announced']`.
-When milestone 5 lands the executor, the notice-period check belongs in the same transaction as the
-state transition — not in a route handler.
+
+**Deletion (`services/executor.ts`).** The whole gate is one `UPDATE ... WHERE` in `claim()` — state,
+`remove_after`, and the `announced_at + min_notice_days` arithmetic are all checked in the statement
+that performs the transition, so nothing can validate a stale read and then delete. `changes === 0`
+means "someone else got it, or the gate does not hold"; either way the caller must not delete. Traps:
+
+- **A season must never route to Sonarr.** There is no delete-one-season endpoint —
+  `DELETE /api/v3/series/{id}` removes the entire show. `routeFor()` sends seasons to Jellyfin or
+  nowhere, and `retention.test.ts` pins it.
+- **A dry run must not transition anything.** It reports the plan and returns; moving a row would
+  consume a removal that a later real run should still act on.
+- **Unknown fields never satisfy a filter** (`matchesFilter`). A null added-date, rating or size
+  answers "no", because the permissive reading turns missing metadata into a deletion.
+- **`scanForCandidates` refuses to run until playback stats exist.** On a never-synced database every
+  item reads as unwatched, which would make the entire library a candidate in one pass.
+- `syncPlayStats` writes an explicit zero row for every item — that is what lets "we know it has no
+  plays" be distinguishable from "we have never looked".
+- Rules carrying `excludeCollections` refuse to run: collection membership is not synced yet, and
+  silently ignoring a shield would delete exactly what it was meant to protect.
+
+`npm test` runs against `DATA_DIR=./.test-data`, never the real database. `executor.db.test.ts`
+exercises the claim statement against real SQL; `retention.test.ts` pins the pure gate logic.
 
 ## Not yet built
 
-Milestones 4–6 in the README: scheduling, retention queue, Upcoming. The scheduler still has
-commented hook points for the periodic publish and the daily removal sweep — `publishIssue()` is
-what the first one should call.
+Milestones 4 and 6 in the README: scheduling and Upcoming. The scheduler has a commented hook point
+for the periodic publish — `publishIssue()` is what it should call.
 
-The Leaving and Upcoming sections read from `removals` and `upcoming_items`, which nothing populates
-yet, so today they render empty and `hideWhenEmpty` drops them. Those milestones fill the tables;
-the newsletter side needs no change.
+`upcoming_items` is still unpopulated, so the Upcoming section renders empty and `hideWhenEmpty`
+drops it. Milestone 6 fills the table; the newsletter side needs no change. `removals` is now
+populated by `services/retention.ts`.

@@ -5,16 +5,33 @@ import type {
   ConnectionKind,
   ConnectionPublic,
   DiscordTargetPublic,
+  ExecutionPlanEntry,
   HealthReport,
   LibraryResponse,
   ProbeResult,
+  Removal,
+  RemovalState,
   RenderedIssue,
   ResolvedPeriod,
+  RetentionRule,
+  RetentionRuleInput,
   SectionKind,
   SyncSummary,
   Template,
   TemplateConfig,
 } from '@newsletarr/shared'
+
+/** A queue row: the removal plus enough of the item to read it. */
+export interface RemovalRow extends Removal {
+  title: string
+  kind: string | null
+  year: number | null
+  sizeBytes: number | null
+  libraryName: string | null
+  snoozedUntil: number | null
+}
+
+export type { RemovalState }
 
 export class ApiError extends Error {
   constructor(
@@ -146,6 +163,41 @@ export const api = {
       updated: boolean
       warnings: string[]
     }>('/api/newsletter/send', { method: 'POST', body: JSON.stringify(body) }),
+  retentionRules: () => call<RetentionRule[]>('/api/retention/rules'),
+  saveRetentionRule: (id: string, body: RetentionRuleInput) =>
+    call<RetentionRule>(`/api/retention/rules/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  syncPlayStats: () =>
+    call<{ items: number; withPlays: number; durationMs: number; warnings: string[] }>(
+      '/api/retention/sync-stats',
+      { method: 'POST' },
+    ),
+  scanRetention: () =>
+    call<{ evaluated: number; rulesRun: number; created: number; protectedCount: number; warnings: string[] }>(
+      '/api/retention/scan',
+      { method: 'POST' },
+    ),
+  removals: (params: Record<string, string | number | undefined> = {}) => {
+    const qs = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v))
+    return call<{ items: RemovalRow[]; limit: number; offset: number }>(`/api/removals?${qs.toString()}`)
+  },
+  approveRemoval: (id: string, body: { graceDays?: number; removeAfter?: number; note?: string }) =>
+    call<RemovalRow>(`/api/removals/${id}/approve`, { method: 'POST', body: JSON.stringify(body) }),
+  spareRemoval: (id: string, body: { days?: number } = {}) =>
+    call<RemovalRow>(`/api/removals/${id}/spare`, { method: 'POST', body: JSON.stringify(body) }),
+  retryRemoval: (id: string) => call<RemovalRow>(`/api/removals/${id}/retry`, { method: 'POST' }),
+  retentionPlan: () =>
+    call<{ dryRun: boolean; entries: ExecutionPlanEntry[] }>('/api/retention/plan'),
+  executeRemovals: (ids?: string[]) =>
+    call<{
+      dryRun: boolean
+      executed: number
+      skipped: number
+      failed: number
+      freedBytes: number
+      entries: ExecutionPlanEntry[]
+    }>('/api/retention/execute', { method: 'POST', body: JSON.stringify(ids ? { ids } : {}) }),
+
   issues: () =>
     call<
       Array<{

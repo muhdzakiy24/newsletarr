@@ -16,6 +16,7 @@ import { discordRoutes } from './routes/discord.js'
 import { libraryRoutes } from './routes/library.js'
 import { renderRoutes } from './routes/render.js'
 import { newsletterRoutes } from './routes/newsletter.js'
+import { retentionRoutes } from './routes/retention.js'
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -88,6 +89,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(libraryRoutes)
   await app.register(renderRoutes)
   await app.register(newsletterRoutes)
+  await app.register(retentionRoutes)
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
     const status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500
