@@ -20,9 +20,12 @@ After **any Node major upgrade**, both need rebuilding or the server dies at boo
 `ERR_DLOPEN_FAILED` / `NODE_MODULE_VERSION` mismatch: `npm rebuild better-sqlite3 sharp`.
 
 Same trap in Docker, where it surfaces as a *build* failure: the image has no Python or compiler on
-purpose, so `better-sqlite3` must have a **prebuild for the image's Node major** or `npm install`
-falls through to `node-gyp` and the build dies. `better-sqlite3@11` has no Node 24 prebuild, which is
-why the pin is `^12.11.1`; bumping the `node:` tag means checking the prebuild list first. Version
+purpose, so `better-sqlite3` must have a prebuild for the image's **Node major *and* libc** or
+`npm install` falls through to `node-gyp` and the build dies. `better-sqlite3@11` has no Node 24
+prebuild, which is why the pin is `^12.11.1`; the image is Alpine, so the asset that has to exist is
+`node-v137-linuxmusl-<arch>` (and `@img/sharp-linuxmusl-<arch>` for sharp). Bumping the `node:` tag
+or either native dep means checking both prebuild lists first — for **both** arches, since one
+missing musl build fails the whole multi-arch push. Version
 numbers in the root `allowScripts` map are exact — bumping either native dep without updating its
 entry means npm silently skips the install script and the addon never gets a binary.
 
