@@ -71,6 +71,8 @@ export const mediaItems = sqliteTable('media_items', {
   officialRating: text('official_rating'),
   communityRating: real('community_rating'),
   genresJson: text('genres_json').notNull().default('[]'),
+  /** NULL = collections have never been synced for this item. See migration 0006. */
+  collectionsJson: text('collections_json'),
   posterTag: text('poster_tag'),
   isFavorite: integer('is_favorite', { mode: 'boolean' }).notNull().default(false),
   sizeBytes: integer('size_bytes'),

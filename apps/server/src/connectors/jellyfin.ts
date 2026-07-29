@@ -109,10 +109,14 @@ export class JellyfinConnector implements Connector {
     return request<JfVirtualFolder[]>(this.creds.baseUrl, '/Library/VirtualFolders', { headers: this.headers })
   }
 
-  /** Pages through one library. `types` maps to Jellyfin's IncludeItemTypes. */
+  /**
+   * Pages through one library. `types` maps to Jellyfin's IncludeItemTypes; both
+   * it and `parentId` are omitted from the query when empty, which is how box
+   * sets (server-wide, not inside any library) and their members are listed.
+   */
   async *iterateItems(opts: {
-    parentId: string
-    types: string[]
+    parentId?: string
+    types?: string[]
     userId?: string | null
     pageSize?: number
     signal?: AbortSignal
@@ -124,9 +128,9 @@ export class JellyfinConnector implements Connector {
         headers: this.headers,
         signal: opts.signal,
         query: {
-          ParentId: opts.parentId,
+          ...(opts.parentId ? { ParentId: opts.parentId } : {}),
           Recursive: true,
-          IncludeItemTypes: opts.types.join(','),
+          ...(opts.types?.length ? { IncludeItemTypes: opts.types.join(',') } : {}),
           Fields: ITEM_FIELDS,
           SortBy: 'DateCreated',
           SortOrder: 'Descending',
@@ -141,6 +145,26 @@ export class JellyfinConnector implements Connector {
       startIndex += items.length
       if (items.length === 0 || startIndex >= (page.TotalRecordCount ?? 0)) return
     }
+  }
+
+  /**
+   * Jellyfin item id → the collection names it belongs to.
+   *
+   * There is no per-item "collections" field to ask for, so membership is only
+   * knowable from the box-set side: list the BoxSets, then list each one's
+   * children. `Recursive` on a box set also yields the seasons under a series it
+   * contains, which is what lets a shielded show shield its seasons too.
+   */
+  async collectionMembers(userId?: string | null, signal?: AbortSignal): Promise<Map<string, string[]>> {
+    const members = new Map<string, string[]>()
+    for await (const set of this.iterateItems({ types: ['BoxSet'], userId, signal })) {
+      for await (const item of this.iterateItems({ parentId: set.Id, userId, signal })) {
+        const names = members.get(item.Id)
+        if (names) names.push(set.Name)
+        else members.set(item.Id, [set.Name])
+      }
+    }
+    return members
   }
 
   /** Primary poster bytes. `tag` participates in the cache key so re-artworked items refresh. */

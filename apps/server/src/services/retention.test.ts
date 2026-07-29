@@ -107,6 +107,7 @@ const item = (over: Partial<ItemForRules> = {}): ItemForRules => ({
   sizeBytes: 4_000_000_000,
   isFavorite: false,
   genres: ['Action'],
+  collections: [],
   playsTotal: 0,
   lastPlayedAt: null,
   ...over,
@@ -122,6 +123,20 @@ test('unknown fields never satisfy a filter', () => {
   assert.equal(matchesFilter(item({ dateCreated: null }), filter(), NOW), false)
   assert.equal(matchesFilter(item({ communityRating: null }), filter({ maxCommunityRating: 6 }), NOW), false)
   assert.equal(matchesFilter(item({ sizeBytes: null }), filter({ minSizeBytes: 1 }), NOW), false)
+  // Never-synced collection membership: the shield is unreadable, so the item is
+  // not a candidate. Reading it as "in no collection" deletes what the shield
+  // was bought to protect.
+  assert.equal(matchesFilter(item({ collections: null }), filter({ excludeCollections: ['Keep Forever'] }), NOW), false)
+})
+
+test('a collection shield keeps its members out of the queue', () => {
+  const shielded = filter({ excludeCollections: ['keep forever'] })
+  assert.equal(matchesFilter(item({ collections: ['Keep Forever'] }), shielded, NOW), false)
+  assert.equal(matchesFilter(item({ collections: ['Christmas'] }), shielded, NOW), true)
+  assert.equal(matchesFilter(item({ collections: [] }), shielded, NOW), true)
+  // A rule with no collection shield never asks, so unknown membership is harmless.
+  // `filter()` alone would not show this: the schema default is ['Keep Forever'].
+  assert.equal(matchesFilter(item({ collections: null }), filter({ excludeCollections: [] }), NOW), true)
 })
 
 test('recent plays, favorites and excluded genres all protect an item', () => {
@@ -156,12 +171,12 @@ test('kind, library and play-count ceilings are respected', () => {
  * The "never touch this library" preset. A protect rule is evaluated by the same
  * `matchesFilter` as a suggest rule, so every narrowing default has to be cleared
  * or the shield quietly covers only part of the library — and a non-empty
- * `excludeCollections` would make `scanForCandidates` skip the rule outright,
- * removing the shield while the suggest rules keep running.
+ * `excludeCollections` would shield nothing at all for any item whose membership
+ * has not synced, while the suggest rules keep running.
  */
 test('protectLibraryFilter shields everything in one library', () => {
   const shield = protectLibraryFilter('kids')
-  assert.deepEqual(shield.excludeCollections, [], 'a collections filter would make the scan skip the rule')
+  assert.deepEqual(shield.excludeCollections, [], 'a collections filter would hole the shield before the first sync')
 
   const whatever: Array<Partial<ItemForRules>> = [
     {},
@@ -174,6 +189,7 @@ test('protectLibraryFilter shields everything in one library', () => {
     { sizeBytes: null },
     { playsTotal: 99 },
     { genres: ['Action'] },
+    { collections: null },
   ]
   for (const over of whatever) {
     assert.equal(matchesFilter(item({ libraryId: 'kids', ...over }), shield, NOW), true, JSON.stringify(over))

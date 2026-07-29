@@ -72,9 +72,7 @@ const blankRule = (): RetentionRuleInput => ({
   action: 'suggest',
   graceDays: 14,
   minNoticeDays: 7,
-  // The schema seeds `excludeCollections: ['Keep Forever']`, which would make the
-  // scan skip this rule entirely — collection membership is not synced yet.
-  filter: RetentionFilter.parse({ excludeCollections: [] }),
+  filter: RetentionFilter.parse({}),
 })
 
 /**
@@ -266,6 +264,23 @@ function RuleEditor({
             }
           />
         </Field>
+        <Field
+          label="Skip these Jellyfin collections"
+          hint="Comma separated. Items whose membership has not synced yet are skipped, not assumed unshielded."
+        >
+          <Input
+            value={draft.filter.excludeCollections.join(', ')}
+            onChange={(e) =>
+              setFilter(
+                'excludeCollections',
+                e.target.value
+                  .split(',')
+                  .map((c) => c.trim())
+                  .filter(Boolean),
+              )
+            }
+          />
+        </Field>
       </div>
 
       <div className="flex flex-wrap gap-4">
@@ -276,17 +291,6 @@ function RuleEditor({
         />
         <Check label="Rule is enabled" checked={draft.enabled} onChange={(v) => set('enabled', v)} />
       </div>
-
-      {draft.filter.excludeCollections.length > 0 ? (
-        <Banner kind="warn">
-          This rule excludes the collection(s) {draft.filter.excludeCollections.join(', ')}, and collection membership
-          is not synced yet — so the scan skips this rule entirely and it does nothing at all.{' '}
-          <button className="underline" onClick={() => setFilter('excludeCollections', [])}>
-            Clear it
-          </button>
-          .
-        </Banner>
-      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={save} disabled={busy}>
@@ -569,9 +573,6 @@ export function RetentionPage() {
                     {rule.filter.noPlaysInDays === null ? 'any play age' : `stale after ${rule.filter.noPlaysInDays}d`} ·
                     grace {rule.graceDays}d · notice {rule.minNoticeDays}d
                   </span>
-                  {rule.filter.excludeCollections.length > 0 ? (
-                    <span className="ml-2 text-xs text-[#f0dda1]">skipped at scan — collections not synced</span>
-                  ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   <span className={`text-xs ${rule.enabled ? 'text-[#a1f0b8]' : 'text-[var(--color-ink-dim)]'}`}>

@@ -1,0 +1,15 @@
+-- Milestone 2: Jellyfin collection membership, the half `excludeCollections` was
+-- waiting on.
+--
+-- Nullable with no default on purpose, unlike `genres_json`. NULL means "never
+-- looked", `'[]'` means "looked, and it is in no collection" — the same
+-- distinction `play_stats` buys by writing an explicit zero row for every item.
+-- Collapsing the two would make an un-synced install read as "shielded by
+-- nothing", which is exactly the failure a "Keep Forever" collection exists to
+-- prevent, so `matchesFilter` treats NULL as "cannot show this filter is
+-- satisfied" and refuses the item.
+--
+-- A name, not an id: an operator types "Keep Forever" into a rule, and Jellyfin
+-- box-set ids mean nothing to them. Renaming a collection therefore breaks the
+-- shield, which is the same trade `exclude_genres` already makes.
+ALTER TABLE media_items ADD COLUMN collections_json TEXT;

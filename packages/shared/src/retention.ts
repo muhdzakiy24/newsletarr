@@ -56,9 +56,9 @@ export type RetentionFilter = z.infer<typeof RetentionFilter>
  * A hand-built protect rule looks right and silently is not: `matchesFilter`
  * applies all of the above to protect rules too, so the schema defaults would
  * shield only items older than 180 days and unplayed for 90 — and a non-empty
- * `excludeCollections` makes `scanForCandidates` skip the rule entirely, which
- * removes the shield while the suggest rules keep running. Every narrowing
- * field is therefore cleared here on purpose.
+ * `excludeCollections` shields nothing at all for any item whose membership has
+ * not synced yet, because an unknown answers "no" there as everywhere else.
+ * Every narrowing field is therefore cleared here on purpose.
  */
 export const protectLibraryFilter = (libraryId: string): RetentionFilter =>
   RetentionFilter.parse({

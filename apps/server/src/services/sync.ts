@@ -45,6 +45,22 @@ export async function syncJellyfinLibrary(signal?: AbortSignal): Promise<SyncSum
       )
     }
 
+    /**
+     * Read before the items so each upsert can carry its own membership. Null,
+     * not an empty map, when the read fails: writing `'[]'` for everything would
+     * turn a Jellyfin hiccup into "no title is in any collection", which reads
+     * as "no title is shielded" to every retention rule.
+     */
+    let collections: Map<string, string[]> | null = null
+    try {
+      collections = await jellyfin.collectionMembers(userId, signal)
+    } catch (err) {
+      warnings.push(
+        `Collections could not be read (${(err as Error).message}); membership is left as it was, ` +
+          'and rules with a collection shield will skip the items it covers.',
+      )
+    }
+
     const libraries = (await jellyfin.libraries()).filter(
       (l) => l.CollectionType === 'movies' || l.CollectionType === 'tvshows' || !l.CollectionType,
     )
@@ -68,7 +84,7 @@ export async function syncJellyfinLibrary(signal?: AbortSignal): Promise<SyncSum
           if (!kind) continue
           scanned++
 
-          const row = upsertItem(item, kind, library.Name, library.ItemId)
+          const row = upsertItem(item, kind, library.Name, library.ItemId, collections)
           if (row.created) inserted++
           else updated++
           idMap.set(item.Id, row.id)
@@ -135,6 +151,7 @@ function upsertItem(
   kind: 'movie' | 'series' | 'season',
   libraryName: string,
   libraryId: string,
+  collections: Map<string, string[]> | null,
 ): { id: string; created: boolean } {
   const now = Date.now()
   const providers = item.ProviderIds ?? {}
@@ -154,6 +171,9 @@ function upsertItem(
     officialRating: item.OfficialRating ?? null,
     communityRating: item.CommunityRating ?? null,
     genresJson: JSON.stringify(item.Genres ?? []),
+    // Omitted entirely when the collection read failed, so the previous answer
+    // survives rather than being overwritten with "in nothing".
+    ...(collections ? { collectionsJson: JSON.stringify(collections.get(item.Id) ?? []) } : {}),
     posterTag: item.ImageTags?.['Primary'] ?? null,
     isFavorite: item.UserData?.IsFavorite ?? false,
     sizeBytes: sumMediaSourceSize(item),

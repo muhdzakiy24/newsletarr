@@ -151,10 +151,12 @@ means "someone else got it, or the gate does not hold"; either way the caller mu
   item reads as unwatched, which would make the entire library a candidate in one pass.
 - `syncPlayStats` writes an explicit zero row for every item — that is what lets "we know it has no
   plays" be distinguishable from "we have never looked".
-- Rules carrying `excludeCollections` refuse to run: collection membership is not synced yet, and
-  silently ignoring a shield would delete exactly what it was meant to protect. The rule editor
-  therefore renders that field read-only with a Clear button, and the seed no longer sets it — a
-  starter rule whose enable switch does nothing is the worst possible first interaction.
+- **`media_items.collections_json` is nullable on purpose.** NULL means "never looked", `'[]'` means
+  "looked, in no collection" — the same distinction `play_stats` buys with an explicit zero row. A
+  rule carrying `excludeCollections` therefore skips any item reading NULL, because collapsing the
+  two would make an unsynced install look like nothing is shielded. `syncJellyfinLibrary` omits the
+  column entirely when the box-set read fails, so a Jellyfin hiccup cannot overwrite membership with
+  "in nothing".
 - **"Protect this library" goes through `protectLibraryFilter` (`shared/retention.ts`), not a
   hand-built rule.** A protect rule is evaluated by the same `matchesFilter` as a suggest rule, so the
   schema defaults would shield only items older than 180 days and unplayed for 90 — a shield with
@@ -199,6 +201,6 @@ The schedule is five columns on `discord_targets`, not a queue of future issues.
 
 ## Not yet built
 
-Milestone 2 in the README: library browser polish. Collection membership is the load-bearing half —
-until Jellyfin collections are synced, any retention rule carrying `excludeCollections` refuses to run
-(which is why the seeded starter rule no longer ships that filter).
+Every README milestone is shipped. The live gaps are the ones listed under **Known gaps** there —
+notably no Jellyfin `UserData` fallback for play statistics (retention still hard-depends on
+Jellystat), and one hour / one day / one timezone per schedule.

@@ -262,7 +262,9 @@ Everything except the four rows marked *public* requires a session cookie.
 - [x] **1c — Auth + setup wizard.** Single admin, scrypt passwords, hashed session cookies,
       allow-listed API, and a first-run wizard covering admin → Jellyfin → optional services →
       Discord.
-- [ ] **2 — Library browser polish.** Episode→season rollup in the UI, collection membership.
+- [x] **2 — Library browser polish.** Episode→season rollup in the UI, and Jellyfin collection
+      membership cached per item so `excludeCollections` is a working shield — an item whose
+      membership has not synced yet is skipped rather than assumed unshielded.
 - [x] **3 — Template engine + preview + manual send.** `{{token}}` interpolation against a typed
       context, live Discord-accurate preview, weekly or monthly cadence, and a manual send that is
       idempotent per target+period.
@@ -290,11 +292,12 @@ Everything except the four rows marked *public* requires a session cookie.
 - **Do not expose port 3901 to the internet.** There is auth now, but it has not been through a
   security review, there is no rate limit beyond the login throttle, and there is no password reset.
   Behind a reverse proxy or on the LAN is the intended deployment.
-- **`excludeCollections` does not work yet, and says so loudly.** Jellyfin collection membership is
-  not synced (milestone 2), so a rule carrying that filter *refuses to run* and reports why, rather
-  than quietly ignoring a "Keep Forever" shield and proposing the titles it was meant to protect.
-  The seeded starter rule uses it, so enabling that rule as-is produces a warning and no candidates
-  — clear the filter, or wait for milestone 2.
+- **A collection shield is only as fresh as the last library sync.** Membership is cached per item by
+  `sync:jellyfin`, and an item the sync has never covered is *skipped* by any rule carrying
+  `excludeCollections` — the scan says how many. So a title added to "Keep Forever" today is
+  shielded from tonight's scan, but a title added to the library today is not a candidate until the
+  next sync either way. Collections are matched by **name**: renaming one in Jellyfin breaks the
+  shield, exactly as renaming a genre would.
 - **Retention needs Jellystat.** There is no Jellyfin `UserData` fallback for play statistics yet;
   `POST /api/retention/scan` refuses to run until statistics have been synced at least once, because
   on a never-synced database every title reads as unwatched and the whole library becomes a candidate.
