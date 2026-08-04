@@ -117,6 +117,21 @@ export const Removal = z.object({
 })
 export type Removal = z.infer<typeof Removal>
 
+/**
+ * Hand-pick one item into the removal queue.
+ *
+ * This bypasses the *rules*, not the *gates*: it creates a `candidate` like a
+ * scan would, and the item still has to be approved, announced in a published
+ * Leaving section, and sit out its notice period before anything is deleted.
+ * "I want this gone" is a reason to enter the queue, not to skip it.
+ */
+export const CreateRemovalInput = z.object({
+  mediaItemId: z.string().min(1),
+  /** Shown in the curation queue and the newsletter. */
+  reason: z.string().min(1).max(500).optional(),
+})
+export type CreateRemovalInput = z.infer<typeof CreateRemovalInput>
+
 /** Approve a candidate: either an explicit date, or now + graceDays. */
 export const ApproveRemovalInput = z
   .object({

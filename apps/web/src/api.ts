@@ -196,6 +196,8 @@ export const api = {
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v))
     return call<{ items: RemovalRow[]; limit: number; offset: number }>(`/api/removals?${qs.toString()}`)
   },
+  nominateRemoval: (body: { mediaItemId: string; reason?: string }) =>
+    call<RemovalRow>('/api/removals', { method: 'POST', body: JSON.stringify(body) }),
   approveRemoval: (id: string, body: { graceDays?: number; removeAfter?: number; note?: string }) =>
     call<RemovalRow>(`/api/removals/${id}/approve`, { method: 'POST', body: JSON.stringify(body) }),
   spareRemoval: (id: string, body: { days?: number } = {}) =>

@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm'
 import { runMigrations } from '../db/migrate.js'
 import { db, schema, sqlite } from '../db/index.js'
 import { approveRemoval, capabilities, executeDueRemovals } from './executor.js'
+import { nominateRemoval } from './retention.js'
 
 /**
  * The deletion gate, against real SQL.
@@ -147,6 +148,27 @@ test('a dry run reports a plan and transitions nothing', async () => {
   // The important half: a dry run must not consume a removal that a later real
   // run should still act on.
   assert.deepEqual(snapshot(), before, 'a dry run must not move any row')
+})
+
+test('a hand-picked removal enters as a candidate and cannot double up', () => {
+  const id = fixture()
+  const { mediaItemId } = db.select().from(schema.removals).where(eq(schema.removals.id, id)).get()!
+
+  // Nominating stops where a scan stops. Anything else here — an `approved`
+  // state, a `removeAfter` already set — would hand the executor a row that
+  // skipped a gate.
+  db.delete(schema.removals).where(eq(schema.removals.id, id)).run()
+  const manual = nominateRemoval({ mediaItemId }, 'tester')
+  assert.equal(manual.state, 'candidate')
+  assert.equal(manual.ruleId, null, 'no rule matched — that is the point')
+  assert.equal(manual.removeAfter, null, 'a candidate has no removal date yet')
+
+  assert.throws(() => nominateRemoval({ mediaItemId }, 'tester'), /already in the removal queue/)
+  assert.throws(() => nominateRemoval({ mediaItemId: 'nope' }, 'tester'), /not found/)
+
+  // A spared item is not live, and hand-picking it is how you overrule a spare.
+  db.update(schema.removals).set({ state: 'spared' }).where(eq(schema.removals.id, manual.id)).run()
+  assert.equal(nominateRemoval({ mediaItemId }, 'tester').state, 'candidate')
 })
 
 test('a removal whose item was deleted from the cache cannot be executed', async () => {

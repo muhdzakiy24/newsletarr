@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
-import { RetentionFilter, RetentionRuleInput, type RetentionRule } from '@newsletarr/shared'
+import { and, asc, eq, inArray, isNull, notInArray, or } from 'drizzle-orm'
+import {
+  RetentionFilter,
+  RetentionRuleInput,
+  TERMINAL_REMOVAL_STATES,
+  type CreateRemovalInput,
+  type RetentionRule,
+} from '@newsletarr/shared'
 import { db, schema } from '../db/index.js'
 import { parseJson } from '../util.js'
 import { audit, recordJobRun } from './jobs.js'
@@ -147,6 +153,69 @@ export function upsertRule(input: RetentionRuleInput, id?: string): RetentionRul
   }
   audit({ action: id ? 'retention.rule.update' : 'retention.rule.create', targetKind: 'retention_rule', targetId: ruleId, actor: 'web', detail: { name: input.name } })
   return toRule(db.select().from(schema.retentionRules).where(eq(schema.retentionRules.id, ruleId)).get()!)
+}
+
+/**
+ * The manual way into the queue: one hand-picked item, no rule involved.
+ *
+ * A rule answers "is this stale?"; sometimes the honest answer is "no, and I
+ * want it gone anyway". So this skips `matchesFilter` entirely — but it stops
+ * at `candidate`, exactly where a scan stops, because every gate after that
+ * point (approve, announce, notice period) is what makes the deletion safe.
+ * `ruleId` stays null, which is also how the queue can tell the two apart.
+ */
+export function nominateRemoval(
+  input: CreateRemovalInput,
+  actor: string,
+): typeof schema.removals.$inferSelect {
+  const item = db.select().from(schema.mediaItems).where(eq(schema.mediaItems.id, input.mediaItemId)).get()
+  if (!item) throw Object.assign(new Error('Media item not found.'), { statusCode: 404 })
+  if (item.removedFromJellyfinAt !== null) {
+    throw Object.assign(new Error(`"${item.title}" is already gone from Jellyfin.`), { statusCode: 409 })
+  }
+
+  // Same set the partial unique index uses, so this reports a conflict the
+  // database would otherwise raise as an opaque constraint error. A `spared`
+  // row is not live, and nominating by hand is exactly how you overrule one.
+  const live = db
+    .select()
+    .from(schema.removals)
+    .where(
+      and(
+        eq(schema.removals.mediaItemId, input.mediaItemId),
+        notInArray(schema.removals.state, [...TERMINAL_REMOVAL_STATES]),
+      ),
+    )
+    .get()
+  if (live) {
+    throw Object.assign(new Error(`"${item.title}" is already in the removal queue (${live.state}).`), {
+      statusCode: 409,
+    })
+  }
+
+  const now = Date.now()
+  const id = randomUUID()
+  db.insert(schema.removals)
+    .values({
+      id,
+      mediaItemId: item.id,
+      ruleId: null,
+      state: 'candidate',
+      reason: input.reason ?? `Chosen for removal by ${actor}`,
+      removeAfter: null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run()
+
+  audit({
+    action: 'retention.nominate',
+    targetKind: 'removal',
+    targetId: id,
+    actor,
+    detail: { title: item.title, kind: item.kind },
+  })
+  return db.select().from(schema.removals).where(eq(schema.removals.id, id)).get()!
 }
 
 export interface ScanSummary {

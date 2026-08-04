@@ -35,15 +35,55 @@ function TitleCell({ item }: { item: MediaItemWithStats }) {
 
 const CELL = 'px-4 py-2 text-[var(--color-ink-dim)]'
 
+/** Per-row state of the "queue removal" button. Absent = never pressed. */
+type QueueState = Record<string, 'busy' | 'done'>
+
+/**
+ * Puts an item in the removal queue regardless of whether any rule thinks it is
+ * stale. It creates a *candidate* — approval, a published announcement and the
+ * notice period all still stand between this button and a deleted file, which
+ * is why it does not ask for confirmation.
+ */
+function RemoveCell({
+  id,
+  status,
+  onNominate,
+}: {
+  id: string
+  status: 'busy' | 'done' | undefined
+  onNominate: (id: string) => void
+}) {
+  if (status === 'done') {
+    return <td className={`${CELL} text-right text-xs whitespace-nowrap`}>Queued ✓</td>
+  }
+  return (
+    <td className="px-4 py-2 text-right">
+      <button
+        type="button"
+        disabled={status === 'busy'}
+        onClick={() => onNominate(id)}
+        title="Add to the removal queue. Still needs approval and a published Leaving section before anything is deleted."
+        className="rounded-md border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2 py-0.5 text-xs whitespace-nowrap text-[var(--color-ink-dim)] transition-colors hover:text-[var(--color-ink)] disabled:opacity-50"
+      >
+        {status === 'busy' ? '…' : 'Queue removal'}
+      </button>
+    </td>
+  )
+}
+
 /** One flat row: a movie, a series with no seasons cached, or a parentless season. */
 function ItemRow({
   item,
   checked,
   onToggle,
+  queue,
+  onNominate,
 }: {
   item: MediaItemWithStats
   checked: boolean
   onToggle: () => void
+  queue: QueueState
+  onNominate: (id: string) => void
 }) {
   return (
     <tr className="border-b border-[var(--color-line)]/50 last:border-0">
@@ -58,6 +98,7 @@ function ItemRow({
       <td className={CELL}>{item.stats ? item.stats.playsTotal : '—'}</td>
       <td className={CELL}>{fmtDate(item.stats?.lastPlayedAt ?? null)}</td>
       <td className={CELL}>{fmtBytes(item.sizeBytes)}</td>
+      <RemoveCell id={item.id} status={queue[item.id]} onNominate={onNominate} />
     </tr>
   )
 }
@@ -74,11 +115,15 @@ function SeriesRow({
   selection,
   onToggle,
   onToggleMany,
+  queue,
+  onNominate,
 }: {
   entry: LibraryEntry
   selection: string[]
   onToggle: (id: string) => void
   onToggleMany: (ids: string[], on: boolean) => void
+  queue: QueueState
+  onNominate: (id: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const seasonIds = entry.seasons.map((s) => s.id)
@@ -135,11 +180,12 @@ function SeriesRow({
         <td className={CELL}>{entry.stats ? entry.stats.playsTotal : '—'}</td>
         <td className={CELL}>{fmtDate(entry.stats?.lastPlayedAt ?? null)}</td>
         <td className={CELL}>{fmtBytes(entry.sizeBytes)}</td>
+        <RemoveCell id={entry.id} status={queue[entry.id]} onNominate={onNominate} />
       </tr>
       {open ? (
         <tr className="border-b border-[var(--color-line)]/50 last:border-0">
           <td />
-          <td colSpan={6} className="px-4 pb-3">
+          <td colSpan={7} className="px-4 pb-3">
             <div className="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-0)] p-2">
               <div className="flex items-center justify-between px-1 pb-1.5">
                 <span className="text-xs tracking-wide text-[var(--color-ink-dim)] uppercase">Seasons</span>
@@ -191,12 +237,28 @@ export function LibraryPage({
   const [syncing, setSyncing] = useState(false)
   const [syncMsg, setSyncMsg] = useState<string | null>(null)
   const [syncError, setSyncError] = useState<string | null>(null)
+  const [queue, setQueue] = useState<QueueState>({})
+  const [queueError, setQueueError] = useState<string | null>(null)
 
   const status = useAsync(() => api.syncStatus(), [])
   const { data, error, loading, reload } = useAsync(
     () => api.library({ q, kind, sort, limit: 60 }),
     [q, kind, sort],
   )
+
+  // The server rejects a duplicate with a 409, so the button stays pressable
+  // after a failure — the error says why rather than the row going quiet.
+  async function nominate(id: string) {
+    setQueueError(null)
+    setQueue((q) => ({ ...q, [id]: 'busy' }))
+    try {
+      await api.nominateRemoval({ mediaItemId: id })
+      setQueue((q) => ({ ...q, [id]: 'done' }))
+    } catch (e) {
+      setQueue(({ [id]: _dropped, ...rest }) => rest)
+      setQueueError(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   async function runSync() {
     setSyncing(true)
@@ -269,6 +331,7 @@ export function LibraryPage({
         ) : null}
       </Card>
 
+      {queueError ? <Banner kind="error">{queueError}</Banner> : null}
       {error ? <Banner kind="error">{error.message}</Banner> : null}
       {loading && !data ? <Spinner /> : null}
 
@@ -284,6 +347,7 @@ export function LibraryPage({
                 <th className="px-4 py-3">Plays</th>
                 <th className="px-4 py-3">Last played</th>
                 <th className="px-4 py-3">Size</th>
+                <th className="px-4 py-3" />
               </tr>
             </thead>
             <tbody>
@@ -295,6 +359,8 @@ export function LibraryPage({
                     selection={selection}
                     onToggle={onToggle}
                     onToggleMany={onToggleMany}
+                    queue={queue}
+                    onNominate={nominate}
                   />
                 ) : (
                   <ItemRow
@@ -302,6 +368,8 @@ export function LibraryPage({
                     item={entry}
                     checked={selection.includes(entry.id)}
                     onToggle={() => onToggle(entry.id)}
+                    queue={queue}
+                    onNominate={nominate}
                   />
                 ),
               )}
@@ -318,7 +386,9 @@ export function LibraryPage({
       <p className="text-xs text-[var(--color-ink-dim)]">
         Play counts stay empty until the Jellystat sync lands (milestone 5). Tick rows to build a collage in the
         Collage tab. Seasons sit in the dropdown on their show's row — the dropdown lists every season of the
-        show, not only the ones matching the filter above.
+        show, not only the ones matching the filter above. "Queue removal" adds an item to the retention queue
+        whatever the rules think of it; it still has to be approved and announced in a newsletter before the
+        executor will touch it.
       </p>
     </div>
   )
