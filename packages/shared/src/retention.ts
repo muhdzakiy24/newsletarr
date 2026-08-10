@@ -50,6 +50,30 @@ export const RetentionFilter = z.object({
 })
 export type RetentionFilter = z.infer<typeof RetentionFilter>
 
+/**
+ * "Never touch this library", as the filter a `protect` rule needs.
+ *
+ * A hand-built protect rule looks right and silently is not: `matchesFilter`
+ * applies all of the above to protect rules too, so the schema defaults would
+ * shield only items older than 180 days and unplayed for 90 — and a non-empty
+ * `excludeCollections` shields nothing at all for any item whose membership has
+ * not synced yet, because an unknown answers "no" there as everywhere else.
+ * Every narrowing field is therefore cleared here on purpose.
+ */
+export const protectLibraryFilter = (libraryId: string): RetentionFilter =>
+  RetentionFilter.parse({
+    kinds: [...MediaKind.options],
+    libraryIds: [libraryId],
+    addedBeforeDays: null,
+    noPlaysInDays: null,
+    maxPlaysTotal: null,
+    excludeFavorites: false,
+    excludeCollections: [],
+    excludeGenres: [],
+    maxCommunityRating: null,
+    minSizeBytes: null,
+  })
+
 export const RetentionRuleInput = z.object({
   name: z.string().min(1).max(120),
   enabled: z.boolean().default(true),
@@ -92,6 +116,21 @@ export const Removal = z.object({
   updatedAt: z.number(),
 })
 export type Removal = z.infer<typeof Removal>
+
+/**
+ * Hand-pick one item into the removal queue.
+ *
+ * This bypasses the *rules*, not the *gates*: it creates a `candidate` like a
+ * scan would, and the item still has to be approved, announced in a published
+ * Leaving section, and sit out its notice period before anything is deleted.
+ * "I want this gone" is a reason to enter the queue, not to skip it.
+ */
+export const CreateRemovalInput = z.object({
+  mediaItemId: z.string().min(1),
+  /** Shown in the curation queue and the newsletter. */
+  reason: z.string().min(1).max(500).optional(),
+})
+export type CreateRemovalInput = z.infer<typeof CreateRemovalInput>
 
 /** Approve a candidate: either an explicit date, or now + graceDays. */
 export const ApproveRemovalInput = z

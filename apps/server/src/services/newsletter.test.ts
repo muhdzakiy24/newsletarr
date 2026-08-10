@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { renderTemplate, unknownTokens } from '../render/template.js'
 import { wrapToLines } from '../render/collage.js'
-import { resolvePeriod, nextPeriod } from './period.js'
+import { resolvePeriod, nextPeriod, scheduleReached } from './period.js'
 import { seasonRangeLabel } from './seasons.js'
 
 /**
@@ -44,6 +44,36 @@ test('periods tile with no gap', () => {
     assert.equal(nextPeriod(p).start, p.end, `${cadence} leaves a gap`)
     assert.notEqual(nextPeriod(p).key, p.key)
   }
+})
+
+/**
+ * The schedule predicate. Getting this wrong either never publishes or publishes
+ * a stale issue for a period that has ended, and both are silent.
+ */
+test('scheduleReached fires at the hour, then stays true for the rest of the period', () => {
+  const monthly = { cadence: 'monthly' as const, day: 1, hour: 9 }
+  const on = (iso: string) => scheduleReached(monthly, new Date(iso))
+
+  assert.equal(on('2026-07-01T08:59:00Z'), false, 'too early')
+  assert.equal(on('2026-07-01T09:30:00Z'), true, 'the send')
+  assert.equal(on('2026-07-01T10:00:00Z'), false, 'only at its own hour')
+  assert.equal(on('2026-07-05T09:00:00Z'), true, 'catch-up after downtime, and the daily refresh')
+  assert.equal(on('2026-07-31T09:00:00Z'), true, 'still the same period')
+
+  // A mid-month schedule must not fire before its day, even at the right hour.
+  const mid = { cadence: 'monthly' as const, day: 15, hour: 9 }
+  assert.equal(scheduleReached(mid, new Date('2026-07-14T09:00:00Z')), false)
+  assert.equal(scheduleReached(mid, new Date('2026-07-15T09:00:00Z')), true)
+
+  // Weekly counts the ISO week, so Sunday is still "at or after Monday".
+  const weekly = { cadence: 'weekly' as const, day: 1, hour: 9 }
+  assert.equal(scheduleReached(weekly, new Date('2026-07-13T09:00:00Z')), true, 'Monday')
+  assert.equal(scheduleReached(weekly, new Date('2026-07-19T09:00:00Z')), true, 'Sunday')
+  const saturday = { cadence: 'weekly' as const, day: 6, hour: 9 }
+  assert.equal(scheduleReached(saturday, new Date('2026-07-17T09:00:00Z')), false, 'Friday')
+  assert.equal(scheduleReached(saturday, new Date('2026-07-18T09:00:00Z')), true, 'Saturday')
+  // A day-of-month left over from a cadence switch clamps instead of never matching.
+  assert.equal(scheduleReached({ cadence: 'weekly', day: 28, hour: 9 }, new Date('2026-07-19T09:00:00Z')), true)
 })
 
 test('renderTemplate substitutes, blanks unknowns, and drops empty blocks', () => {

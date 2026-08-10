@@ -21,6 +21,13 @@ function toPublic(row: typeof schema.discordTargets.$inferSelect): DiscordTarget
     username: row.username,
     avatarUrl: row.avatarUrl,
     enabled: row.enabled,
+    scheduleEnabled: row.scheduleEnabled,
+    // Stored as free text; anything but 'weekly' means monthly, which is also the
+    // column default, so an unreadable value degrades to the safer cadence.
+    scheduleCadence: row.scheduleCadence === 'weekly' ? 'weekly' : 'monthly',
+    scheduleDay: row.scheduleDay,
+    scheduleHour: row.scheduleHour,
+    scheduleRefresh: row.scheduleRefresh,
     lastCheckAt: row.lastCheckAt,
     lastCheckOk: row.lastCheckOk,
     lastCheckError: row.lastCheckError,
@@ -72,6 +79,11 @@ export const discordRoutes: FastifyPluginAsync = async (app) => {
         username: input.username ?? null,
         avatarUrl: input.avatarUrl ?? null,
         enabled: input.enabled,
+        scheduleEnabled: input.scheduleEnabled,
+        scheduleCadence: input.scheduleCadence,
+        scheduleDay: input.scheduleDay,
+        scheduleHour: input.scheduleHour,
+        scheduleRefresh: input.scheduleRefresh,
         lastCheckAt: now,
         lastCheckOk: true,
         lastCheckError: null,
@@ -104,6 +116,11 @@ export const discordRoutes: FastifyPluginAsync = async (app) => {
     if (input.username !== undefined) values.username = input.username ?? null
     if (input.avatarUrl !== undefined) values.avatarUrl = input.avatarUrl ?? null
     if (input.enabled !== undefined) values.enabled = input.enabled
+    if (input.scheduleEnabled !== undefined) values.scheduleEnabled = input.scheduleEnabled
+    if (input.scheduleCadence !== undefined) values.scheduleCadence = input.scheduleCadence
+    if (input.scheduleDay !== undefined) values.scheduleDay = input.scheduleDay
+    if (input.scheduleHour !== undefined) values.scheduleHour = input.scheduleHour
+    if (input.scheduleRefresh !== undefined) values.scheduleRefresh = input.scheduleRefresh
     if (input.webhookUrl) {
       try {
         parseWebhookUrl(input.webhookUrl)

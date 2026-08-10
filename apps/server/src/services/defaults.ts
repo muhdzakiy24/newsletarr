@@ -70,6 +70,9 @@ export function seedDefaults(log: (msg: string) => void = console.log): void {
           noPlaysInDays: 90,
           maxPlaysTotal: null,
           excludeFavorites: true,
+          // A Jellyfin collection by this name is the escape hatch for "never
+          // propose this, whatever the numbers say". Costs nothing when no such
+          // collection exists: an item in none is simply not shielded.
           excludeCollections: ['Keep Forever'],
           excludeGenres: [],
           maxCommunityRating: null,

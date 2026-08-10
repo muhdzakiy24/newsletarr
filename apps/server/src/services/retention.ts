@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
-import { RetentionFilter, RetentionRuleInput, type RetentionRule } from '@newsletarr/shared'
+import { and, asc, eq, inArray, isNull, notInArray, or } from 'drizzle-orm'
+import {
+  RetentionFilter,
+  RetentionRuleInput,
+  TERMINAL_REMOVAL_STATES,
+  type CreateRemovalInput,
+  type RetentionRule,
+} from '@newsletarr/shared'
 import { db, schema } from '../db/index.js'
 import { parseJson } from '../util.js'
 import { audit, recordJobRun } from './jobs.js'
@@ -25,6 +31,8 @@ export type ItemForRules = {
   sizeBytes: number | null
   isFavorite: boolean
   genres: string[]
+  /** Null = membership has never been synced for this item, not "in none". */
+  collections: string[] | null
   playsTotal: number
   lastPlayedAt: number | null
 }
@@ -60,6 +68,14 @@ export function matchesFilter(item: ItemForRules, filter: RetentionFilter, now: 
   if (filter.excludeGenres.length > 0) {
     const lowered = item.genres.map((g) => g.toLowerCase())
     if (filter.excludeGenres.some((g) => lowered.includes(g.toLowerCase()))) return false
+  }
+
+  if (filter.excludeCollections.length > 0) {
+    // Unknown membership answers "no" like every other unknown: a shield the app
+    // has not read yet must never read as a shield that is not there.
+    if (item.collections === null) return false
+    const lowered = item.collections.map((c) => c.toLowerCase())
+    if (filter.excludeCollections.some((c) => lowered.includes(c.toLowerCase()))) return false
   }
 
   if (filter.maxCommunityRating !== null) {
@@ -139,6 +155,69 @@ export function upsertRule(input: RetentionRuleInput, id?: string): RetentionRul
   return toRule(db.select().from(schema.retentionRules).where(eq(schema.retentionRules.id, ruleId)).get()!)
 }
 
+/**
+ * The manual way into the queue: one hand-picked item, no rule involved.
+ *
+ * A rule answers "is this stale?"; sometimes the honest answer is "no, and I
+ * want it gone anyway". So this skips `matchesFilter` entirely — but it stops
+ * at `candidate`, exactly where a scan stops, because every gate after that
+ * point (approve, announce, notice period) is what makes the deletion safe.
+ * `ruleId` stays null, which is also how the queue can tell the two apart.
+ */
+export function nominateRemoval(
+  input: CreateRemovalInput,
+  actor: string,
+): typeof schema.removals.$inferSelect {
+  const item = db.select().from(schema.mediaItems).where(eq(schema.mediaItems.id, input.mediaItemId)).get()
+  if (!item) throw Object.assign(new Error('Media item not found.'), { statusCode: 404 })
+  if (item.removedFromJellyfinAt !== null) {
+    throw Object.assign(new Error(`"${item.title}" is already gone from Jellyfin.`), { statusCode: 409 })
+  }
+
+  // Same set the partial unique index uses, so this reports a conflict the
+  // database would otherwise raise as an opaque constraint error. A `spared`
+  // row is not live, and nominating by hand is exactly how you overrule one.
+  const live = db
+    .select()
+    .from(schema.removals)
+    .where(
+      and(
+        eq(schema.removals.mediaItemId, input.mediaItemId),
+        notInArray(schema.removals.state, [...TERMINAL_REMOVAL_STATES]),
+      ),
+    )
+    .get()
+  if (live) {
+    throw Object.assign(new Error(`"${item.title}" is already in the removal queue (${live.state}).`), {
+      statusCode: 409,
+    })
+  }
+
+  const now = Date.now()
+  const id = randomUUID()
+  db.insert(schema.removals)
+    .values({
+      id,
+      mediaItemId: item.id,
+      ruleId: null,
+      state: 'candidate',
+      reason: input.reason ?? `Chosen for removal by ${actor}`,
+      removeAfter: null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run()
+
+  audit({
+    action: 'retention.nominate',
+    targetKind: 'removal',
+    targetId: id,
+    actor,
+    detail: { title: item.title, kind: item.kind },
+  })
+  return db.select().from(schema.removals).where(eq(schema.removals.id, id)).get()!
+}
+
 export interface ScanSummary {
   evaluated: number
   rulesRun: number
@@ -171,19 +250,6 @@ export async function scanForCandidates(now = Date.now(), actor = 'system'): Pro
     }
 
     const rules = listRules().filter((r) => r.enabled)
-    const runnable = rules.filter((rule) => {
-      if (rule.filter.excludeCollections.length > 0) {
-        // Collection membership is not synced yet (milestone 2). Silently
-        // ignoring a "Keep Forever" shield would delete exactly the titles the
-        // operator believed were protected, so the rule refuses to run instead.
-        warnings.push(
-          `Rule "${rule.name}" is skipped: it excludes collections (${rule.filter.excludeCollections.join(', ')}), ` +
-            'and collection membership is not synced yet. Remove that filter to enable the rule.',
-        )
-        return false
-      }
-      return true
-    })
 
     const rows = db
       .select({ item: schema.mediaItems, stats: schema.playStats })
@@ -201,9 +267,20 @@ export async function scanForCandidates(now = Date.now(), actor = 'system'): Pro
       sizeBytes: item.sizeBytes,
       isFavorite: item.isFavorite,
       genres: parseJson<string[]>(item.genresJson, []),
+      collections: item.collectionsJson === null ? null : parseJson<string[]>(item.collectionsJson, []),
       playsTotal: stats?.playsTotal ?? 0,
       lastPlayedAt: stats?.lastPlayedAt ?? null,
     }))
+
+    // A collection shield skips items whose membership is unknown, so say so
+    // rather than reporting an honest-looking zero.
+    const unknownCollections = items.filter((i) => i.collections === null).length
+    if (unknownCollections > 0 && rules.some((r) => r.filter.excludeCollections.length > 0)) {
+      warnings.push(
+        `${unknownCollections} item(s) have no synced collection membership, so rules with a collection ` +
+          'shield skip them. Run a Jellyfin library sync.',
+      )
+    }
 
     // Anything with a live removal, or a spare that has not lapsed, is off limits.
     const blocked = new Set(
@@ -224,7 +301,7 @@ export async function scanForCandidates(now = Date.now(), actor = 'system'): Pro
     }
 
     const shielded = new Set<string>()
-    for (const rule of runnable.filter((r) => r.action === 'protect')) {
+    for (const rule of rules.filter((r) => r.action === 'protect')) {
       for (const item of items) {
         if (matchesFilter(item, rule.filter, now)) shielded.add(item.id)
       }
@@ -232,7 +309,7 @@ export async function scanForCandidates(now = Date.now(), actor = 'system'): Pro
 
     let created = 0
     db.transaction((tx) => {
-      for (const rule of runnable.filter((r) => r.action === 'suggest')) {
+      for (const rule of rules.filter((r) => r.action === 'suggest')) {
         for (const item of items) {
           if (shielded.has(item.id) || blocked.has(item.id)) continue
           if (!matchesFilter(item, rule.filter, now)) continue
@@ -260,9 +337,9 @@ export async function scanForCandidates(now = Date.now(), actor = 'system'): Pro
     audit({
       action: 'retention.scan',
       actor,
-      detail: { evaluated: items.length, rulesRun: runnable.length, created, protected: shielded.size },
+      detail: { evaluated: items.length, rulesRun: rules.length, created, protected: shielded.size },
     })
 
-    return { evaluated: items.length, rulesRun: runnable.length, created, protectedCount: shielded.size, warnings }
+    return { evaluated: items.length, rulesRun: rules.length, created, protectedCount: shielded.size, warnings }
   })
 }

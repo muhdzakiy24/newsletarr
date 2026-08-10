@@ -71,6 +71,8 @@ export const mediaItems = sqliteTable('media_items', {
   officialRating: text('official_rating'),
   communityRating: real('community_rating'),
   genresJson: text('genres_json').notNull().default('[]'),
+  /** NULL = collections have never been synced for this item. See migration 0006. */
+  collectionsJson: text('collections_json'),
   posterTag: text('poster_tag'),
   isFavorite: integer('is_favorite', { mode: 'boolean' }).notNull().default(false),
   sizeBytes: integer('size_bytes'),
@@ -114,6 +116,12 @@ export const discordTargets = sqliteTable('discord_targets', {
   username: text('username'),
   avatarUrl: text('avatar_url'),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  /** Milestone 4. `scheduleDay` is an ISO day-of-week when weekly, day-of-month when monthly. */
+  scheduleEnabled: integer('schedule_enabled', { mode: 'boolean' }).notNull().default(false),
+  scheduleCadence: text('schedule_cadence').notNull().default('monthly'),
+  scheduleDay: integer('schedule_day').notNull().default(1),
+  scheduleHour: integer('schedule_hour').notNull().default(9),
+  scheduleRefresh: integer('schedule_refresh', { mode: 'boolean' }).notNull().default(true),
   lastCheckAt: integer('last_check_at'),
   lastCheckOk: integer('last_check_ok', { mode: 'boolean' }),
   lastCheckError: text('last_check_error'),

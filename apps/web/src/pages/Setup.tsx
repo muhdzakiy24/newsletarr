@@ -115,7 +115,7 @@ function ConnectionForm({
     try {
       await api.saveConnection(kind, { baseUrl: baseUrl.trim(), secret: secret.trim(), enabled: true, extra: {} })
       // Probe the stored credential so the row's health is populated immediately,
-      // exactly as saving from the Connections page would.
+      // exactly as saving from Settings → Connections would.
       let ok = true
       try {
         const result = await api.testConnection(kind)
@@ -412,7 +412,7 @@ export function SetupPage({ state, onState }: { state: AuthState; onState: (stat
         {step === 'services' ? (
           <Shell
             title="Optional services"
-            blurb="Each one adds exactly one capability. Skip any of them — Newsletarr degrades gracefully, and you can add them later on the Connections page."
+            blurb="Each one adds exactly one capability. Skip any of them — Newsletarr degrades gracefully, and you can add them later under Settings → Connections."
           >
             <div className="space-y-3">
               {OPTIONAL_KINDS.map((kind) => (

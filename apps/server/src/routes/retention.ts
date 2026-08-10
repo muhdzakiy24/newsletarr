@@ -2,13 +2,14 @@ import { and, desc, eq, lte } from 'drizzle-orm'
 import type { FastifyPluginAsync } from 'fastify'
 import {
   ApproveRemovalInput,
+  CreateRemovalInput,
   RemovalQuery,
   RetentionRuleInput,
   SnoozeRemovalInput,
 } from '@newsletarr/shared'
 import { db, schema } from '../db/index.js'
 import { parseOr400 } from '../util.js'
-import { listRules, scanForCandidates, upsertRule } from '../services/retention.js'
+import { listRules, nominateRemoval, scanForCandidates, upsertRule } from '../services/retention.js'
 import {
   approveRemoval,
   capabilities,
@@ -72,6 +73,11 @@ export const retentionRoutes: FastifyPluginAsync = async (app) => {
 
     return { items: rows.map(withItem), limit: q.limit, offset: q.offset }
   })
+
+  /** Hand-pick an item into the queue. Joins the same pipeline a scan feeds. */
+  app.post('/api/removals', async (req, reply) =>
+    reply.code(201).send(nominateRemoval(parseOr400(CreateRemovalInput, req.body), req.user?.username ?? 'web')),
+  )
 
   /** Pull playback history from Jellystat — the input to every rule. */
   app.post('/api/retention/sync-stats', async (req, reply) => {

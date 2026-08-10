@@ -1,7 +1,8 @@
 # Working notes for Claude
 
-Read `README.md` first for the architecture rationale. This file covers things that are easy to get
-wrong when editing.
+Read `docs/how-it-works.md` first for the architecture rationale (`README.md` is now the short
+version, with the detail split across `docs/`). This file covers things that are easy to get wrong
+when editing.
 
 ## Commands
 
@@ -20,9 +21,12 @@ After **any Node major upgrade**, both need rebuilding or the server dies at boo
 `ERR_DLOPEN_FAILED` / `NODE_MODULE_VERSION` mismatch: `npm rebuild better-sqlite3 sharp`.
 
 Same trap in Docker, where it surfaces as a *build* failure: the image has no Python or compiler on
-purpose, so `better-sqlite3` must have a **prebuild for the image's Node major** or `npm install`
-falls through to `node-gyp` and the build dies. `better-sqlite3@11` has no Node 24 prebuild, which is
-why the pin is `^12.11.1`; bumping the `node:` tag means checking the prebuild list first. Version
+purpose, so `better-sqlite3` must have a prebuild for the image's **Node major *and* libc** or
+`npm install` falls through to `node-gyp` and the build dies. `better-sqlite3@11` has no Node 24
+prebuild, which is why the pin is `^12.11.1`; the image is Alpine, so the asset that has to exist is
+`node-v137-linuxmusl-<arch>` (and `@img/sharp-linuxmusl-<arch>` for sharp). Bumping the `node:` tag
+or either native dep means checking both prebuild lists first — for **both** arches, since one
+missing musl build fails the whole multi-arch push. Version
 numbers in the root `allowScripts` map are exact — bumping either native dep without updating its
 entry means npm silently skips the install script and the addon never gets a binary.
 
@@ -151,8 +155,16 @@ means "someone else got it, or the gate does not hold"; either way the caller mu
   item reads as unwatched, which would make the entire library a candidate in one pass.
 - `syncPlayStats` writes an explicit zero row for every item — that is what lets "we know it has no
   plays" be distinguishable from "we have never looked".
-- Rules carrying `excludeCollections` refuse to run: collection membership is not synced yet, and
-  silently ignoring a shield would delete exactly what it was meant to protect.
+- **`media_items.collections_json` is nullable on purpose.** NULL means "never looked", `'[]'` means
+  "looked, in no collection" — the same distinction `play_stats` buys with an explicit zero row. A
+  rule carrying `excludeCollections` therefore skips any item reading NULL, because collapsing the
+  two would make an unsynced install look like nothing is shielded. `syncJellyfinLibrary` omits the
+  column entirely when the box-set read fails, so a Jellyfin hiccup cannot overwrite membership with
+  "in nothing".
+- **"Protect this library" goes through `protectLibraryFilter` (`shared/retention.ts`), not a
+  hand-built rule.** A protect rule is evaluated by the same `matchesFilter` as a suggest rule, so the
+  schema defaults would shield only items older than 180 days and unplayed for 90 — a shield with
+  holes in exactly the shape of the thing it is protecting against. `retention.test.ts` pins it.
 
 `npm test` runs against `DATA_DIR=./.test-data`, never the real database. `executor.db.test.ts`
 exercises the claim statement against real SQL; `retention.test.ts` pins the pure gate logic.
@@ -173,8 +185,26 @@ collapsing, so this service knows nothing about periods. Traps:
   pending/approved requests credit a requester. Jellyseerr being down costs `{{requestedBy}}`, not
   the section.
 
+**Scheduling (`publishScheduled` in `services/issue.ts`, `scheduleReached` in `services/period.ts`).**
+The schedule is five columns on `discord_targets`, not a queue of future issues. Traps:
+
+- **`scheduleReached` uses `>=` on the day, not `===`.** That is the catch-up: a fire missed to
+  downtime happens at the same hour the next day, and stops once the period rolls over so a stale
+  issue can never publish for a month that ended. The same `true` drives the daily edit-in-place
+  refresh, which is why `publishScheduled` always asks for **`mode: 'update'`** — `publishIssue` is
+  already create-or-update, so one call covers the first send and every refresh after it.
+- **`issues.scheduled_for` and the `scheduled` state stay unwritten on purpose.** Inserting a row in
+  advance would consume `targetId:periodKey` *before* the publish, and the entire double-fire guard is
+  that the INSERT races. The columns stay because dropping one in SQLite is a table rebuild.
+- **One hourly cron (`5 * * * *`) reading targets fresh**, not a `Cron` per target: targets are created
+  and edited at runtime, so per-target crons would need registration, re-registration and disposal.
+- A `statusCode === 400` from `publishIssue` is `skipped`, not `failed` — an empty period on day one or
+  a target with no webhook is a state that time may fix, and a red job run would cry wolf nightly.
+- **Changing a target's cadence mid-period orphans the current post.** The period key it was published
+  under no longer exists, so it stays up, unedited, forever.
+
 ## Not yet built
 
-Milestone 4 in the README: scheduling. Cadence is still chosen per send rather than stored against a
-Discord target, `issues.scheduled_for` and the `scheduled` state exist but nothing writes them, and
-the scheduler has no publish cron — `publishIssue()` is what it should call.
+Every README milestone is shipped. The live gaps are the ones listed under **Known gaps** there —
+notably no Jellyfin `UserData` fallback for play statistics (retention still hard-depends on
+Jellystat), and one hour / one day / one timezone per schedule.

@@ -1,6 +1,7 @@
 export * from './auth.js'
 export * from './connections.js'
 export * from './media.js'
+export * from './cadence.js'
 export * from './retention.js'
 export * from './newsletter.js'
 export * from './discord.js'

@@ -9,6 +9,7 @@ import { syncPlayStats } from '../services/playstats.js'
 import { scanForCandidates } from '../services/retention.js'
 import { executeDueRemovals } from '../services/executor.js'
 import { syncUpcoming } from '../services/upcoming.js'
+import { publishScheduled } from '../services/issue.js'
 import { connectors } from '../connectors/registry.js'
 
 /**
@@ -97,6 +98,26 @@ export function startScheduler(log: FastifyBaseLogger): Cron[] {
         for (const warning of summary.warnings) log.warn({ warning }, 'upcoming sync warning')
       } catch (err) {
         log.error({ err }, 'upcoming calendar sync failed')
+      }
+    }),
+
+    /**
+     * Auto-publish (milestone 4). One hourly tick that reads every target's
+     * schedule fresh, rather than a `Cron` per target: targets are created and
+     * edited at runtime, so per-target crons would need registration,
+     * re-registration on PATCH and disposal on DELETE — a lifecycle to get wrong
+     * in exchange for a `getHours()` comparison over a handful of rows.
+     *
+     * Minute 5 so clock skew cannot land the tick in the previous hour.
+     * `publishScheduled` returns null when nothing is due, which is the common
+     * case 23 hours a day.
+     */
+    new Cron('5 * * * *', opts, async () => {
+      try {
+        const summary = await publishScheduled()
+        if (summary) log.info({ summary }, 'scheduled newsletter run finished')
+      } catch (err) {
+        log.error({ err }, 'scheduled newsletter run failed')
       }
     }),
   ]

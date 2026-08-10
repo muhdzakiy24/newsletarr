@@ -7,3 +7,6 @@ data/
 .env.local
 *.log
 .DS_Store
+
+# WSL alternate-data-stream junk that rides along with files copied from Windows.
+*:Zone.Identifier
