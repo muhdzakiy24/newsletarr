@@ -1,7 +1,8 @@
 # Working notes for Claude
 
-Read `README.md` first for the architecture rationale. This file covers things that are easy to get
-wrong when editing.
+Read `docs/how-it-works.md` first for the architecture rationale (`README.md` is now the short
+version, with the detail split across `docs/`). This file covers things that are easy to get wrong
+when editing.
 
 ## Commands
 

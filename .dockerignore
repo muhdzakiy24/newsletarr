@@ -18,6 +18,7 @@ data
 .git
 .claude
 
-# CI config and README screenshots. None of it is COPYed, and a folder of PNGs
-# in the build context is a folder of PNGs uploaded to the builder every push.
+# CI config, prose, and README screenshots. None of it is COPYed, and a folder of
+# PNGs in the build context is a folder of PNGs uploaded to the builder every push.
 .github
+docs
